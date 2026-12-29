@@ -446,3 +446,16 @@ async def test_a_restarted_bridge_is_out_of_safe_mode_and_drops_a_stale_request(
             assert data["last"]["state"] == "switching"
         finally:
             await client.close()
+
+
+async def test_a_page_opened_in_safe_mode_is_told_so(tmp_path):
+    robot = Robot(tmp_path)
+    robot.deps.broker.enter_safe_mode()
+    client = await authed_client(robot.deps)
+    try:
+        ws = await client.ws_connect("/ws")
+        assert (await ws.receive_json())["t"] == "hello"
+        owner = await asyncio.wait_for(ws.receive_json(), 1)
+        assert owner == {"t": "control", "owner": "safe", "you": False}
+    finally:
+        await client.close()

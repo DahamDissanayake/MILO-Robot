@@ -196,6 +196,8 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     pump = None
     try:
         await ws.send_json({"t": "hello", "id": client_id})
+        if deps.broker and deps.broker.safe_mode:  # nothing else would tell this tab
+            await ws.send_json({"t": "control", "owner": deps.broker.owner, "you": False})
         pump = asyncio.ensure_future(_audio_out_pump(app, ws))
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
