@@ -124,12 +124,12 @@ The graph rebuilds from scratch as Milo has new conversations.
 ```
 milo_bridge/
   main.py           composition root: builds drivers, gait engine, graph,
-                     sleep controller, boots to rest, starts the session
-                     manager and the web dashboard
+                     sleep controller, boots, starts the session manager and
+                     the web dashboard; sleeps until something takes control
   config.py         BridgeConfig, loaded from ~/.milo/config.json
   cli.py            robot CLI (manual pose/servo/graph commands, service stopped)
   poses.py          scripted poses ported from the Sesame firmware
-  sleep.py          idle/sleep controller, loud-sound perk-up
+  sleep.py          sleep/wake controller, loud-sound perk-up
   drivers/          servos, display, camera, audio, IMU — one file per sensor
   gait/             CPG trot fallback + ONNX-policy gait engine
   graph/            on-robot SQLite knowledge graph (store + wire API)

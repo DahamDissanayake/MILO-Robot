@@ -240,14 +240,18 @@ class PoseRunner:
     def abort(self) -> None:
         self._abort.set()
 
-    async def run(self, name: str, cycles: int = DEFAULT_WALK_CYCLES) -> bool:
-        """Run a pose to completion. Returns False if aborted early."""
+    async def run(
+        self, name: str, cycles: int = DEFAULT_WALK_CYCLES, show_face: bool = True
+    ) -> bool:
+        """Run a pose to completion. Returns False if aborted early.
+        ``show_face=False`` leaves the display alone (e.g. it shows the PIN)."""
+        display = self._display if show_face else None
         pose = POSES[name]
         self._abort.clear()
         self.is_running = True
         try:
-            if self._display is not None:
-                await self._display.set_face(pose.face, pose.face_mode)
+            if display is not None:
+                await display.set_face(pose.face, pose.face_mode)
 
             completed = await self._run_steps(pose.steps)
             if completed and pose.cycle:
@@ -259,8 +263,8 @@ class PoseRunner:
                 # Recovery stand must run even after an abort (firmware behavior:
                 # releasing the button mid-walk always ends in runStandPose).
                 await self._servos.set_pose(STAND_ANGLES)
-                if self._display is not None and completed:
-                    self._display.start_idle()
+                if display is not None and completed:
+                    display.start_idle()
             return completed
         finally:
             self.is_running = False

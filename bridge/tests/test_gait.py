@@ -496,3 +496,26 @@ def test_run_survives_a_tick_exception_instead_of_dying_silently():
 
     asyncio.run(drive())
     assert calls["n"] >= 2
+
+
+def test_hold_stand_restores_self_leveling_after_a_pose_without_writing():
+    servos = FakeServos()
+    imu = FakeImu(roll=20.0, pitch=0.0)
+    runner = FakeRunner()
+    engine = GaitEngine(servos, imu=imu, runner=runner, clock=lambda: 0.0)
+    runner.is_running = True
+    engine.tick()
+    runner.is_running = False
+    engine.hold_stand()
+    assert servos.writes == 0
+    written = engine.tick()
+    assert written is not None
+    assert written["L1"] != pytest.approx(STAND_ANGLES["L1"])
+
+
+def test_hold_stand_does_not_cancel_an_active_walk():
+    servos = FakeServos()
+    engine = GaitEngine(servos, clock=lambda: 0.0)
+    engine.set_velocity_command(0.1, 0.0, 0.0)
+    engine.hold_stand()
+    assert engine.tick() is not None
