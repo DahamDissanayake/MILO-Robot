@@ -55,6 +55,7 @@ def main(venv_dir: Path = ROOT / ".venv-ci", run=subprocess.run) -> int:
     steps = {
         "syntax": [python, "-m", "compileall", "-q", *PACKAGE_DIRS, "tools"],
         "test-tools": [python, "-m", "pytest", "-q", "tools/tests"],
+        "test-robot": [python, "-m", "pytest", "-q", "tools/robot/tests"],
     }
     # One pytest process per suite: the packages' `tests` names clash otherwise.
     for name in PACKAGE_DIRS:

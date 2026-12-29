@@ -8,7 +8,7 @@ ci = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ci)
 
 SUITES = ["common", "bridge", "brain", "iot-testing", "training", "milo-dashboard"]
-STEPS = ["install", "syntax", "test-tools", *(f"test-{name}" for name in SUITES)]
+STEPS = ["install", "syntax", "test-tools", "test-robot", *(f"test-{name}" for name in SUITES)]
 
 
 class FakeRunner:
@@ -78,7 +78,7 @@ def test_each_suite_runs_in_its_own_pytest_process(tmp_path) -> None:
     runner = FakeRunner()
     ci.main(venv_dir=tmp_path, run=runner)
     tested = [command[-1] for command, _ in runner.calls if "pytest" in command]
-    assert tested == ["tools/tests", *(f"{name}/tests" for name in SUITES)]
+    assert tested == ["tools/tests", "tools/robot/tests", *(f"{name}/tests" for name in SUITES)]
 
 
 def test_commands_ignore_an_inherited_pythonpath(tmp_path, monkeypatch) -> None:

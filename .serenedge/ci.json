@@ -3,6 +3,7 @@
   "files": [
     "tools/ci.py",
     "tools/tests/**",
+    "tools/robot/tests/**",
     ".github/workflows/ci.yml"
   ],
   "sharedFiles": [
