@@ -104,6 +104,15 @@ class GaitEngine:
         """Smoothly return every servo to the stand pose."""
         self._set_discrete_target(STAND_ANGLES, levelable=True)
 
+    def hold_stand(self) -> None:
+        """Resume self-leveling around the stand pose after a scripted pose has
+        put the robot there, without writing servos or cancelling a walk."""
+        if self._active:
+            return
+        self._holding_target = dict(STAND_ANGLES)
+        self._holding_levelable = True
+        self._was_deferring = False
+
     def _write(self, name: str, angle: float) -> None:
         # Keep every gait write inside the safe band -- a full CPG
         # swing or a 0/180 discrete target must never reach a mechanical

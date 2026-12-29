@@ -242,3 +242,11 @@ def test_settle_time_is_a_noop_for_servos_without_slew_info():
     servos, display, completed = run_pose("rest")
     assert completed
     assert servos.angles == REST_ANGLES
+
+
+def test_show_face_false_leaves_the_display_alone():
+    servos, display, completed = run_pose("wave", show_face=False)
+    assert completed
+    assert display.faces == []
+    assert not display.idle
+    assert servos.angles == STAND_ANGLES

@@ -23,7 +23,7 @@ Milo upgrades the [Sesame quadruped robot](https://github.com/dorianborian/sesam
 | Intelligence | Remote HTTP commands | Detachable **Milo Brain** desktop app on any LAN GPU machine |
 | Face display | SSD1306 OLED, 37 bitmap faces | Same display + same face art, driven from Python |
 
-**Design principle — *Body + Memory on the robot, Compute on the brains*.** The Pi runs `milo-bridge` (drivers, gait inference, knowledge graph, WebSocket server + mDNS advertising, sleep mode). Milo itself advertises on the LAN and accepts connections; a brain machine discovers it and dials in. Pairing (once per brain, triggered from the robot's web dashboard) shows a PIN on Milo's OLED that's typed into the brain app; after that, streaming and reconnection are automatic. Milo's identity (who it knows, what it remembers) always lives on the Pi — brains are stateless, interchangeable compute. No brain connected → Milo stands by, self-leveling, waiting (see §3.4).
+**Design principle — *Body + Memory on the robot, Compute on the brains*.** The Pi runs `milo-bridge` (drivers, gait inference, knowledge graph, WebSocket server + mDNS advertising, sleep mode). Milo itself advertises on the LAN and accepts connections; a brain machine discovers it and dials in. Pairing (once per brain, triggered from the robot's web dashboard) shows a PIN on Milo's OLED that's typed into the brain app; after that, streaming and reconnection are automatic. Milo's identity (who it knows, what it remembers) always lives on the Pi — brains are stateless, interchangeable compute. No brain connected and no browser in control → Milo sleeps (see §3.4).
 
 ---
 
@@ -181,11 +181,14 @@ The robot is the WebSocket server and mDNS advertiser; a brain discovers it and 
 4. Both sides derive `token = HKDF(PIN, salt=robot_id‖brain_id)` and persist it (`~/.milo/paired.json` on the Pi, `~/.milo-brain/paired.json` on the brain); the robot closes pairing mode automatically.
 5. Every later session opens with an HMAC challenge–response over that token (fresh nonce per session; replays refused) — no PIN prompt, no manual step. Failure → disconnect. Unpaired machines never get past this.
 
-### 3.4 Robot discovery, failover, standby
+### 3.4 Robot discovery, failover, sleep
 
 - The robot advertises mDNS `_milo-robot._tcp.local.` with TXT records `id`, `name`, `busy` (0/1), `pairing` (0/1) — **always on** from boot, independent of pairing mode, so an already-paired brain can reconnect automatically without anyone touching the dashboard again.
 - Each brain's `net/discovery.py` browses continuously; `net/connector.py` filters to a *paired, not-busy* robot, ranks by priority, connects, and retries on drop (~10 s). The robot only accepts one connected brain at a time; a second one is refused until the first disconnects — so two paired brains failing over to the same robot is safe (whichever reconnects first wins, the other keeps retrying).
-- The robot's idle/standby state is driven by `ControlBroker.on_change` (`main.py`'s `_make_control_change_handler`), not brain state alone: whenever **no brain is connected and no web dashboard client holds control**, the robot stands at standby with self-leveling engaged — not asleep or limp. A brain connecting, or a web client taking control, is what actually moves it (stand pose, excited face, streams resume); either one is enough, and losing both returns it to standing by.
+- Sleep and wake are driven by `ControlBroker.on_change` (`main.py`'s `_make_control_change_handler`), not brain state alone. When **no brain is connected and no web dashboard client holds control**, the robot sleeps: it stops any walk or pose, goes to the rest pose, shows the sleepy face and lets the servos go limp. A brain connecting, or a web client taking control, wakes it to the stand pose (excited face); either one is enough. A browser that only watches does not wake it.
+- After boot the robot settles by the same rule, so it lies down unless something took control during the boot sequence.
+- `sleep.py` runs one transition at a time and re-checks what was last asked for after each step, so a controller that connects while Milo is lying down leaves it awake with servos engaged, and one that leaves while it is getting up leaves it asleep.
+- While pairing mode is on, sleep and wake leave the OLED alone so the PIN stays readable.
 
 ### 3.5 Cognition loop (runs on the brain)
 

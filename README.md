@@ -16,7 +16,7 @@ intelligence (LLM, speech, vision) from any GPU machine on your LAN running the
 
 > **Body + Memory on the robot, Compute on the brains.** Milo's identity — who it
 > knows, what it has seen — lives only on the Pi. Brains are stateless, paired,
-> interchangeable. No brain around? Milo goes to sleep.
+> interchangeable. No brain connected and nobody driving from the browser? Milo goes to sleep.
 
 ---
 
@@ -61,7 +61,7 @@ remote-controlled robot without the AI stack, go build a Sesame — it's excelle
         ┌── MILO (Pi Zero 2W) ──────────────┐        ┌── any GPU machine on the LAN ──┐
 camera ─►                                    │  WiFi  │                                │
 mics ───►  milo-bridge: drivers · gait NN   ◄─────────►  Milo Brain app: Whisper ASR   │
-servos ◄─  · knowledge graph · standby      │   WS    │  · InsightFace · Ollama LLM    │
+servos ◄─  · knowledge graph · sleep        │   WS    │  · InsightFace · Ollama LLM    │
 OLED ◄──   · mDNS advertise · PIN pairing   │        │  · Piper TTS · Textual TUI     │
 speaker ◄─ (robot is the WS server)         │        │  (brain discovers + dials in)  │
         └────────────────────────────────────┘        └────────────────────────────────┘
