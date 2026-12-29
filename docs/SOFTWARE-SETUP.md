@@ -190,7 +190,7 @@ python -m milo_bridge.cli pose stand     # reference stance
 python -m milo_bridge.cli pose wave      # waves
 ```
 
-### 3.5 Calibrate servo trims
+### 3.5 Calibrate servo pulse ranges
 
 If `pose stand` looks crooked, edit the config on the Pi:
 
@@ -198,7 +198,40 @@ If `pose stand` looks crooked, edit the config on the Pi:
 nano ~/.milo/config.json
 ```
 
-Adjust `"servo_trims": [0,0,0,0,0,0,0,0]` — degrees, in channel order (R1, R2, L1, L2, R4, R3, L3, L4). Positive/negative small values (2–6 degrees typical). Re-run `pose stand` and iterate until the stance is square.
+`servo_pulse_ranges` holds one `[min, max]` pair per servo, in microseconds. Every pair starts at `[500, 2500]`:
+
+```json
+"servo_pulse_ranges": [[500, 2500], [500, 2500], [500, 2500], [500, 2500], [500, 2500], [500, 2500], [500, 2500], [500, 2500]]
+```
+
+The file may show the same list spread over several lines. Keep all eight pairs.
+
+**Order.** The pairs are in servo order: R1, R2, L1, L2, R4, R3, L3, L4. This is not the channel order. The position in the list is not the PCA9685 channel number:
+
+| Position in the list | 1st | 2nd | 3rd | 4th | 5th | 6th | 7th | 8th |
+|---|---|---|---|---|---|---|---|---|
+| Servo | R1 | R2 | L1 | L2 | R4 | R3 | L3 | L4 |
+| Channel | 0 | 1 | 2 | 3 | 8 | 9 | 10 | 11 |
+
+**Shifting a servo's centre.** The driver turns an angle into a pulse with `min + (angle / 180) * (max - min)`. Add the same number to both `min` and `max` to move the centre without changing the span. Subtract it from both to move the other way. With the default range, one degree is about 11.1 microseconds.
+
+**Example.** To shift R2 by 5 degrees (about 56 microseconds), change the second pair:
+
+| R2 pair | Pulse sent for 90 degrees | Same as this angle on the default range |
+|---|---|---|
+| `[500, 2500]` (default) | 1500 | 90 |
+| `[556, 2556]` | 1556 | about 95 |
+| `[444, 2444]` | 1444 | about 85 |
+
+Which way the leg moves depends on how the servo is mounted. If it moves the wrong way, use the other sign. Start with small shifts of 2 to 6 degrees.
+
+**Do not push a servo against its end stop.** The driver keeps commands between 5 and 175 degrees, but that margin is measured on your range, so a shift moves both physical ends. A shift of 5 degrees uses up the whole margin at one end. A servo that buzzes or strains is stalling: it draws high current and makes the other servos twitch. Cut the servo power, then bring the range back. To pull in one end only, raise `min` (the low-angle end) or lower `max` (the high-angle end).
+
+**Apply the change.** The CLI reads the file each time it runs, so run `pose stand` again and repeat until the stance is square. The `milo-bridge` service reads it only when it starts. If the service is installed (3.6), stop it before using the CLI, and restart it after a change:
+
+```bash
+sudo systemctl restart milo-bridge
+```
 
 ### 3.6 Install as a systemd service (starts on boot, restarts on crash)
 
@@ -355,7 +388,7 @@ python -m milo_brain
 |---|---|
 | Repo on the Pi | `/home/dama/MILO-Robot` |
 | Python venv on the Pi | `/home/dama/.venvs/milo` |
-| Robot config (trims, fps, thresholds) | `~/.milo/config.json` |
+| Robot config (servo pulse ranges, fps, thresholds) | `~/.milo/config.json` |
 | Knowledge graph (Milo's memory) | `~/.milo/graph.db` |
 | Gait policy | `~/.milo/policy.onnx` |
 | Pairing tokens (robot side) | `~/.milo/paired.json` |

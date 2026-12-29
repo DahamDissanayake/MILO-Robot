@@ -283,9 +283,8 @@ python -m milo_bridge.cli pose rest      # all servos to 90
 python -m milo_bridge.cli pose stand     # reference stance
 python -m milo_bridge.cli pose wave      # 👋
 
-# per-servo trim calibration: if the stand pose looks crooked, edit
-# ~/.milo/config.json → "servo_trims": [0,0,0,0,0,0,0,0]  (degrees, channel order)
-# and iterate on `pose stand` until square.
+# if the stand pose looks crooked, calibrate "servo_pulse_ranges" in
+# ~/.milo/config.json (see the note below) until `pose stand` is square.
 
 # then install as a service (starts on boot, restarts on crash)
 sudo cp bridge/systemd/milo-bridge.service /etc/systemd/system/
@@ -294,7 +293,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now milo-bridge
 journalctl -u milo-bridge -f             # watch it come up
 ```
 
-**Exit criterion (spec Phase B):** power-cycle the robot → it boots headless to the rest pose with the idle blinking face; `pose wave` waves; trims tuned so `stand` is square.
+**Calibration:** `servo_pulse_ranges` is a list of `[min, max]` pulses in microseconds, in servo order (R1, R2, L1, L2, R4, R3, L3, L4), not channel order. Restart `milo-bridge` after a change, and never push a servo against its end stop. Full steps and an example: [SOFTWARE-SETUP.md section 3.5](SOFTWARE-SETUP.md#35-calibrate-servo-pulse-ranges).
+
+**Exit criterion (spec Phase B):** power-cycle the robot → it boots headless to the rest pose with the idle blinking face; `pose wave` waves; pulse ranges calibrated so `stand` is square.
 
 ---
 
