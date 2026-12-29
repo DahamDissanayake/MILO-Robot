@@ -14,6 +14,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from ..drivers.display import AnimMode
 from ..poses import POSES
 from ..webapp.api.speak import synth_pcm, tts_available
+from ..webapp.control import SAFE_MODE_ERROR
 from .deps import McpDeps
 
 log = logging.getLogger(__name__)
@@ -43,10 +44,12 @@ def _caller_peer_id(ctx) -> str | None:
 
 def _motion_denied(ctx, deps: McpDeps) -> dict | None:
     """None if this call may move the robot, else the {"ok": False, ...}
-    to return as-is. Two independent gates: the existing web-vs-brain
+    to return as-is. Safe mode refuses everyone. Otherwise two independent gates: the existing web-vs-brain
     ControlBroker, and (when multiple brains are connected) whether this
     particular brain is the one currently holding motion rights -- see
     RobotServer.active_brain_id / set_active_brain."""
+    if deps.broker.safe_mode:
+        return {"ok": False, "error": SAFE_MODE_ERROR}
     if not deps.broker.allow_brain_motion():
         return {"ok": False, "error": "web-control-active"}
     active = deps.active_brain_id()

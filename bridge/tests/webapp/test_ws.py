@@ -498,3 +498,29 @@ async def test_camera_resolution_errors_when_camera_unavailable():
         assert data["error"] == "camera unavailable"
     finally:
         await client.close()
+
+
+async def test_take_control_is_refused_with_the_reason_in_safe_mode():
+    deps = make_deps(broker=ControlBroker())
+    client, ws = await _ws(deps)
+    try:
+        deps.broker.enter_safe_mode()
+        await ws.send_json({"t": "control", "take": True})
+        data = await _recv_json_until(ws, "err")
+        assert data["error"] == "safe-mode-updating"
+        await ws.send_json({"t": "stop"})
+        await _recv_json_until(ws, "ack")
+    finally:
+        await client.close()
+
+
+async def test_speak_is_refused_with_the_reason_in_safe_mode():
+    deps = make_deps(broker=ControlBroker())
+    client = await authed_client(deps)
+    try:
+        deps.broker.enter_safe_mode()
+        resp = await client.post("/api/speak", json={"client": "c1", "text": "hi"})
+        assert await resp.json() == {"error": "safe-mode-updating"}
+        assert deps.audio.played == []
+    finally:
+        await client.close()

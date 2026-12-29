@@ -86,3 +86,21 @@ def test_a_rejected_sudoers_file_is_not_installed(tmp_path) -> None:
     pi = Pi(tmp_path)
     assert pi.install(VISUDO_FAILS="1").returncode != 0
     assert list((pi.etc / "sudoers.d").iterdir()) == []
+
+
+def test_install_adds_the_units_that_run_an_update_asked_for_by_the_dashboard(tmp_path) -> None:
+    pi = Pi(tmp_path)
+    assert pi.install().returncode == 0
+    units = pi.etc / "systemd" / "system"
+    request = f"{pi.home}/.milo/update-request"
+    path_unit = (units / "milo-update.path").read_text()
+    assert f"PathExists={request}\n" in path_unit
+    assert "WantedBy=multi-user.target" in path_unit
+    service = (units / "milo-update.service").read_text()
+    assert "Type=oneshot\n" in service and "User=dama\n" in service
+    assert f"ExecStartPre=/bin/rm -f {request}\n" in service
+    # No arguments: the updater picks the release, not whoever wrote the request.
+    assert f"ExecStart={pi.bin}/milo-update\n" in service
+    assert "TimeoutStartSec=5400\n" in service
+    log = pi.log.read_text()
+    assert log.index("daemon-reload") < log.index("systemctl enable --now milo-update.path")

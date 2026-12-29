@@ -12,7 +12,7 @@ The dashboard is a single-page app served by `milo-bridge` itself (the same
 process that runs the gait engine and drivers) over a WebSocket-plus-REST API
 on `bridge/milo_bridge/webapp/`. It needs no build step — it's hand-written
 ES modules loaded straight from `static/`. Every route is gated behind a
-login page (see §7's smoke checklist), so you do need to sign in once per
+login page (see §8's smoke checklist), so you do need to sign in once per
 browser before you can see anything at all — but once you're in, **observation
 is still always free**: no panel that only watches (camera, the Communication
 panel's listening side, sensors, the status bar's telemetry, the Bridge Log,
@@ -104,7 +104,7 @@ value (and `web_username` if you want a different username too), then
 
 ## 3. Feature tour
 
-The dashboard is built from a status bar plus eight panels: one in the
+The dashboard is built from a status bar plus its panels: one in the
 fixed cockpit's left column, two stacked in its center column, two stacked
 in its right column, two full-width sections below the cockpit (Bridge
 Log, then Memory Graph), and one tucked into a Tools drawer. Every panel
@@ -149,6 +149,9 @@ the rest are pure observation and work in every tab, all the time.
   Commands are sent at a steady 100 ms cadence while a direction is held
   and immediately zeroed on release, and there is always a local **STOP**
   button on the panel in addition to the global one in the status bar.
+- **Software** (cockpit right column, below Brain) — the installed version,
+  the latest release and the **Update** button. Anyone logged in can see it;
+  only the tab with control can update. See §5.
 - **Communication** (cockpit left column) — replaces the old separate
   Ears and Voice cards. A headphones toggle turns live listening on or off
   and needs no control at all — anyone can listen in — and drives two
@@ -262,7 +265,45 @@ simple:
   running pose unconditionally, for any tab, controlling or not. Safety
   never depends on holding the control slot.
 
-## 5. Writing a new panel
+## 5. Updating Milo, and safe mode
+
+The **Software** panel shows what is installed, the latest release on GitHub and
+whether it is newer. The bridge asks GitHub at most once an hour and sends
+nothing about the robot or you. **Update** works only in the tab that holds
+control, and asks you to confirm.
+
+Pressing it puts Milo in **safe mode** before anything is installed:
+
+1. Control is taken from every browser and brain. The status bar shows
+   `owner: safe mode`.
+2. Walking and poses stop, Milo lies down, the servos go limp and the face
+   shows **UPDATING**. Pairing mode ends if it was on.
+3. Only then is the update requested. The bridge writes an empty file,
+   `~/.milo/update-request`; `milo-update.path` sees it and runs `milo-update`
+   as `dama` in its own service, so restarting the bridge does not stop it. The
+   updater picks the release itself.
+
+In safe mode every motion, face and speech command is refused with
+`safe-mode-updating`, including the brain's MCP tools, and nothing wakes Milo.
+**STOP** still works. The reboot and shutdown sliders are not blocked.
+
+The bridge restarts into the new version, which ends safe mode and the login
+session. The page reconnects, asks you to sign in again and says whether the
+update worked or was undone (see `bridge/milo_bridge/README.md` for how the
+updater checks a version and goes back).
+
+Safe mode is held in memory only, and it also ends when:
+
+- the update fails before switching: the panel shows the updater's error;
+- the updater does not start within a minute;
+- the updater stops before it finishes (it was killed, for example);
+- 95 minutes have passed. systemd stops a stalled updater after 90.
+
+Without internet the panel says it could not check, and without
+`milo-update.path` (run `tools/robot/install.sh`) it says the updater is not
+installed. Everything else works as usual.
+
+## 6. Writing a new panel
 
 Panels are the unit of extension: a new dashboard feature is one static JS
 file plus one entry in the registry — nothing else needs to change, and
@@ -353,7 +394,7 @@ that adds its routes — and wire it into
 `bridge/milo_bridge/webapp/api/__init__.py:register_routes()` with one
 import and one call, the same one-line-to-add pattern as the panel registry.
 
-## 6. Audio rates
+## 7. Audio rates
 
 The Communication panel hardcodes a single `SAMPLE_RATE` constant that must
 match the robot's actual capture/playback rate — it's shared by both audio
@@ -376,7 +417,7 @@ playback are independent paths in principle and could use different rates,
 but sharing one constant keeps the numbers easy to reason about and
 matches the current hardware, which uses the same rate for both.
 
-## 7. Development off-Pi
+## 8. Development off-Pi
 
 The entire dashboard is testable without a robot. `bridge/tools/webdev.py`
 starts the real `aiohttp` app wired to the same fake drivers the test suite
@@ -432,6 +473,8 @@ curl -X POST http://localhost:8080/api/graph \
       control — it works, and both the **L** and **R** vertical VU meters
       react independently (not one shared bar). Confirm push-to-talk and
       Say stay visibly locked until Take Control is held.
+- [ ] The Software panel shows the installed and latest version. Off the
+      robot it says the updater is not installed.
 - [ ] In the Sensors panel, confirm the Hardware tile lists each of
       camera / audio / imu / display by name with an explicit
       **Connected** / **Not connected** label, and confirm the Pitch /

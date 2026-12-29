@@ -3,6 +3,7 @@ hardware-independent pieces of main() -- test them directly with fakes
 rather than exercising main() itself (the composition root, exercised only
 by the real service, as today)."""
 import asyncio
+import contextlib
 
 from milo_bridge.main import _boot, _make_control_change_handler, _optional
 from milo_bridge.sleep import SleepController
@@ -194,3 +195,36 @@ async def test_brain_connecting_wakes_and_leaving_sleeps():
     await asyncio.sleep(0.01)
     assert controller.asleep
     assert runner.ran == ["rest", "stand", "rest"]
+
+
+async def test_control_change_handler_lies_down_in_safe_mode():
+    sleep_controller = FakeSleepController()
+    _make_control_change_handler(sleep_controller)("safe")
+    await asyncio.sleep(0)
+    assert sleep_controller.asleep_calls == 1
+    assert sleep_controller.awake_calls == 0
+
+
+class _BootParts:
+    """Runner, display and gait in one: only what _boot touches."""
+
+    async def show_status(self, status):
+        pass
+
+    def abort(self):
+        pass
+
+    async def run(self, *args):
+        pass
+
+
+async def test_boot_does_not_wake_milo_in_safe_mode():
+    sleep_controller = FakeSleepController()
+    sleep_controller.hold_transitions = lambda: contextlib.nullcontext()
+    broker = ControlBroker()
+    broker.enter_safe_mode()
+    parts = _BootParts()
+    gait_task = await _boot(parts, parts, parts, broker, sleep_controller, {})
+    await gait_task
+    assert sleep_controller.asleep_calls == 1
+    assert sleep_controller.awake_calls == 0

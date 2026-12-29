@@ -52,8 +52,11 @@ milo-update --status         # "Installed: legacy" is the venv used until now
 
 The installer creates `~/milo`, installs `/usr/local/bin/milo-update`, allows
 `dama` to restart `milo-bridge` (and nothing else) without a password, and adds a
-systemd drop-in that starts the service from `~/milo/current`. It does not
-restart Milo, and running it again is safe.
+systemd drop-in that starts the service from `~/milo/current`. It also adds
+`milo-update.path` and `milo-update.service`, which run the updater when the
+dashboard's **Update** button asks for it. It does not restart Milo, and running
+it again is safe. On a robot that was set up before the button existed, run it
+again, or the dashboard says the updater is not installed.
 
 Two things do not update themselves. Run `git pull` and the installer again to
 get a newer `milo-update`. The unit file is still the one linked from
@@ -67,6 +70,8 @@ sudo rm /etc/systemd/system/milo-bridge.service.d/milo-update.conf
 sudo systemctl daemon-reload
 sudo systemctl restart milo-bridge
 # optional: remove the updater and its versions
+sudo systemctl disable --now milo-update.path
+sudo rm /etc/systemd/system/milo-update.path /etc/systemd/system/milo-update.service
 sudo rm /usr/local/bin/milo-update /etc/sudoers.d/milo-update
 rm -rf ~/milo
 ```

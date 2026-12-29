@@ -11,6 +11,7 @@ from pathlib import Path
 from ..drivers.servos import SERVO_CHANNELS
 from ..gait.engine import MODES
 from ..poses import POSES
+from .control import SAFE_MODE_ERROR
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +52,8 @@ class MotionService:
     # -- control gate ------------------------------------------------------
     def _denied(self, client_id: str) -> dict | None:
         broker = self._deps.broker
+        if broker is not None and broker.safe_mode:
+            return {"error": SAFE_MODE_ERROR}
         if broker is None or not broker.is_web_controller(client_id):
             return {"error": "not-controlling"}
         return None

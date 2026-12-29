@@ -59,9 +59,11 @@ def _make_control_change_handler(sleep_controller):
     sleeping and waking. Fires whenever owner actually changes ("none" <->
     "brain"/"web") -- covers a brain connecting/disconnecting and a web client
     taking/releasing/losing control identically, since both update the same
-    broker. SleepController serializes overlapping requests."""
+    broker. Safe mode ("safe") lies Milo down like "none" does, and no brain
+    or browser can change the owner while it lasts, so nothing wakes him.
+    SleepController serializes overlapping requests."""
     def on_control_change(owner: str) -> None:
-        if owner == "none":
+        if owner in ("none", "safe"):
             asyncio.ensure_future(sleep_controller.ensure_asleep())
         else:
             asyncio.ensure_future(sleep_controller.ensure_awake())
@@ -84,7 +86,7 @@ async def _boot(runner, display, gait, broker, sleep_controller, hardware_status
         await runner.run("look_down")
         await runner.run("stand")
     gait_task = asyncio.create_task(gait.run())
-    if broker.owner == "none":
+    if broker.owner in ("none", "safe"):
         await sleep_controller.ensure_asleep()
     else:
         await sleep_controller.ensure_awake()
@@ -161,8 +163,10 @@ async def main() -> None:
 
     sleep_controller = SleepController(
         runner, display, loud_rms_threshold=cfg.loud_rms_threshold, servos=motion_servos, gait=gait,
-        # robot_server is created below; this is only called once it exists.
-        pin_showing=lambda: robot_server.pairing.current_pin is not None,
+        # Also True in safe mode, when the OLED shows the updating message.
+        # robot_server and broker are created below; this is only called once
+        # they exist.
+        pin_showing=lambda: broker.safe_mode or robot_server.pairing.current_pin is not None,
     )
 
     broker = ControlBroker(on_change=_make_control_change_handler(sleep_controller))
@@ -180,6 +184,7 @@ async def main() -> None:
         broker=broker, media_hub=hub, log_buffer=log_buffer, crash_log=crash_log,
         hardware_status=hardware_status, robot_server=robot_server,
         get_link_state=lambda: robot_server.link_state,
+        sleep=sleep_controller,
     )
     web_task = asyncio.create_task(start_web(web_deps)) if cfg.web_enabled else None
 

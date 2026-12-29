@@ -5,6 +5,7 @@ import pytest
 
 from milo_bridge.mcp.deps import McpDeps
 from milo_bridge.mcp.server import _caller_peer_id, _motion_denied, build_mcp_server
+from milo_bridge.webapp.control import ControlBroker
 
 
 class FakeGait:
@@ -49,6 +50,7 @@ class FakeRunner:
 class FakeBroker:
     def __init__(self, allow=True):
         self._allow = allow
+        self.safe_mode = False
         self.owner = "none"
 
     def allow_brain_motion(self):
@@ -606,3 +608,14 @@ def test_speak_reports_synthesis_failure(monkeypatch):
         assert result == {"ok": False, "error": "tts-failed"}
 
     asyncio.run(main())
+
+
+def test_brain_motion_is_refused_with_the_reason_in_safe_mode():
+    broker = ControlBroker()
+    broker.set_brain_connected(True)
+    broker.enter_safe_mode()
+    deps = McpDeps(
+        gait=FakeGait(), runner=FakeRunner(), imu=None, broker=broker,
+        servos=FakeServos(), display=None, audio=None, active_brain_id=lambda: None,
+    )
+    assert _motion_denied(None, deps) == {"ok": False, "error": "safe-mode-updating"}

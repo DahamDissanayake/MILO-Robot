@@ -58,6 +58,12 @@ class SleepController:
         async with self._lock:
             yield
 
+    async def refresh_face(self) -> None:
+        """Put the sleepy face back after something else used the display."""
+        async with self._lock:
+            if self.asleep:
+                await self._set_face("sleepy", AnimMode.BOOMERANG)
+
     async def _settle(self) -> None:
         async with self._lock:
             while self.asleep != self._want_asleep:
