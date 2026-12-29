@@ -41,3 +41,10 @@ graphify-out/
 # iot-testing session artifacts (directory tracked via .gitkeep, contents are not)
 iot-testing/results/*
 !iot-testing/results/.gitkeep
+
+# Environment files may hold secrets
+.env
+.env.*
+
+# The venv tools/ci.py creates
+.venv-ci/

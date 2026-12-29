@@ -1,0 +1,12 @@
+{
+  "command": "python tools/ci.py",
+  "files": [
+    "tools/ci.py",
+    "tools/tests/**",
+    ".github/workflows/ci.yml"
+  ],
+  "sharedFiles": [
+    "**pyproject.toml"
+  ],
+  "timeoutMinutes": 30
+}
