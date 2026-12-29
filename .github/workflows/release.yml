@@ -1,0 +1,36 @@
+name: Release
+
+# Every merge into main becomes a numbered release for the robot to install.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# One at a time, so two merges cannot take the same number. `queue: max` keeps
+# every waiting run; by default a newer one replaces it.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # every tag, to number the release
+          persist-credentials: false
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python3 tools/next_version.py)"
+          if [ -z "$version" ]; then
+            echo "This commit is already in a release."
+            exit 0
+          fi
+          gh release create "$version" --target "$GITHUB_SHA" --title "$version" --generate-notes
