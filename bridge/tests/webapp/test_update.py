@@ -1,6 +1,10 @@
 """The update button: version check, safe mode around milo-update, its API."""
 import asyncio
+import contextlib
+import importlib.util
 import json
+import sys
+from pathlib import Path
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -14,6 +18,27 @@ from .fakes import FakeRobotServer, make_deps, make_updater_host
 
 OLD = "v2026.12.01.1"
 NEW = "v2026.12.29.2"
+
+
+def _load_updater():
+    """The real tools/robot/milo_update.py, so both sides use the same lock."""
+    path = Path(__file__).resolve().parents[3] / "tools" / "robot" / "milo_update.py"
+    spec = importlib.util.spec_from_file_location("milo_update_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
+milo_update = _load_updater()
+
+
+@contextlib.contextmanager
+def _updater_running(robot):
+    """What a live milo-update holds from start to finish."""
+    with milo_update.UpdateLock(robot.host.root) as held:
+        assert held
+        yield
 
 
 class Robot:
@@ -241,13 +266,40 @@ async def test_start_is_refused_while_an_update_is_already_running(tmp_path):
     robot = Robot(tmp_path)
     robot.status("preparing", updated_at=update.now_iso())
     robot.deps.broker.acquire_web("c1")
-    assert await robot.service().start("c1", confirm=True) == {"error": "update-running"}
+    with _updater_running(robot):
+        service = robot.service()
+        assert (await service.info())["last"]["state"] == "preparing"
+        assert await service.start("c1", confirm=True) == {"error": "update-running"}
 
 
-async def test_an_old_unfinished_status_is_shown_as_interrupted(tmp_path):
+async def test_an_update_whose_updater_is_gone_is_shown_as_interrupted(tmp_path):
+    # A power cut, the reboot slider or a killed updater leaves "preparing" behind.
     robot = Robot(tmp_path)
-    robot.status("preparing", updated_at="2020-01-01T00:00:00+00:00")
-    assert (await robot.service().info())["last"]["state"] == "interrupted"
+    robot.status("preparing", updated_at=update.now_iso())
+    with _updater_running(robot):
+        pass  # it ran once, so the lock file is there
+    robot.deps.broker.acquire_web("c1")
+    service = robot.service()
+    assert (await service.info())["last"]["state"] == "interrupted"
+    assert await service.start("c1", confirm=True) == {"ok": True}
+    await service.close()
+
+
+async def test_a_result_written_as_the_updater_exits_is_not_called_interrupted(tmp_path):
+    robot = Robot(tmp_path)
+    robot.status("preparing")
+    read = robot.host.status
+    reads = []
+
+    def status():
+        data = read()
+        if not reads:  # the updater finishes just after this first read
+            robot.status("failed", "no space")
+        reads.append(1)
+        return data
+
+    robot.host.status = status
+    assert robot.service().last_result()["state"] == "failed"
 
 
 # -- leaving safe mode -------------------------------------------------------
@@ -256,10 +308,11 @@ async def test_a_failure_before_switching_leaves_safe_mode_and_shows_why(tmp_pat
     robot = Robot(tmp_path)
     changes = []
     service = await _started(robot, on_change=lambda: changes.append(robot.deps.broker.owner))
-    robot.status("preparing")
-    await asyncio.sleep(0.02)
-    assert robot.deps.broker.safe_mode is True
-    robot.status("failed", "not enough free disk space")
+    with _updater_running(robot):
+        robot.status("preparing")
+        await asyncio.sleep(0.02)
+        assert robot.deps.broker.safe_mode is True
+        robot.status("failed", "not enough free disk space")
     await _until(lambda: not robot.deps.broker.safe_mode)
     await _until(lambda: "face:sleepy" in robot.events[robot.events.index("message"):])
     data = await service.info()
@@ -302,9 +355,24 @@ async def test_an_updater_that_never_starts_does_not_leave_milo_stuck(tmp_path):
 async def test_a_stalled_update_does_not_leave_milo_stuck(tmp_path):
     robot = Robot(tmp_path)
     service = await _started(robot, limit_s=0.2)
-    robot.status("preparing")
-    await _until(lambda: not robot.deps.broker.safe_mode)
+    with _updater_running(robot):
+        robot.status("preparing")
+        await _until(lambda: not robot.deps.broker.safe_mode)
     assert "too long" in (await service.info())["error"]
+    await service.close()
+
+
+async def test_an_updater_killed_part_way_does_not_leave_milo_stuck(tmp_path):
+    robot = Robot(tmp_path)
+    service = await _started(robot)
+    with _updater_running(robot):
+        robot.status("preparing")
+        await asyncio.sleep(0.02)
+        assert robot.deps.broker.safe_mode is True
+    await _until(lambda: not robot.deps.broker.safe_mode)
+    data = await service.info()
+    assert data["last"]["state"] == "interrupted"
+    assert "stopped before it finished" in data["error"]
     await service.close()
 
 
@@ -369,11 +437,12 @@ async def test_a_restarted_bridge_is_out_of_safe_mode_and_drops_a_stale_request(
     robot.host.request_path.parent.mkdir(parents=True, exist_ok=True)
     robot.host.request_path.write_text("")
     robot.status("switching", updated_at=update.now_iso())
-    client = await authed_client(robot.deps)
-    try:
-        assert not robot.host.request_path.exists()
-        data = await (await client.get("/api/update")).json()
-        assert data["safe_mode"] is False
-        assert data["last"]["state"] == "switching"
-    finally:
-        await client.close()
+    with _updater_running(robot):  # still checking the new version
+        client = await authed_client(robot.deps)
+        try:
+            assert not robot.host.request_path.exists()
+            data = await (await client.get("/api/update")).json()
+            assert data["safe_mode"] is False
+            assert data["last"]["state"] == "switching"
+        finally:
+            await client.close()

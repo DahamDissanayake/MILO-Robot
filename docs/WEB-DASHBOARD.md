@@ -296,6 +296,7 @@ Safe mode is held in memory only, and it also ends when:
 
 - the update fails before switching: the panel shows the updater's error;
 - the updater does not start within a minute;
+- the updater stops before it finishes (it was killed, for example);
 - 95 minutes have passed. systemd stops a stalled updater after 90.
 
 Without internet the panel says it could not check, and without

@@ -23,6 +23,12 @@ from pathlib import Path
 
 import aiohttp
 
+try:
+    import fcntl
+except ImportError:  # Windows, where only development and the tests run
+    fcntl = None
+    import msvcrt
+
 from .webapp.control import SAFE_MODE_ERROR
 from .webapp.motion import MotionService
 
@@ -116,6 +122,35 @@ class UpdaterHost:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def updater_running(self) -> bool:
+        """milo-update holds ``update.lock`` from start to finish, whoever ran it."""
+        try:
+            with open(self.root / "update.lock", "r+") as handle:
+                try:
+                    if fcntl:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    else:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                except OSError:
+                    return True
+                if not fcntl:  # closing the file is enough for flock
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:  # no updater has ever run here
+            pass
+        return False
+
+    def progress(self) -> dict:
+        """The status, as interrupted if it says running and no updater is."""
+        status = self.status()
+        if status.get("state") not in _IN_PROGRESS or self.updater_running():
+            return status
+        # It may have written its result and exited since the status was read.
+        status = self.status()
+        if status.get("state") in _IN_PROGRESS:
+            status["state"] = "interrupted"
+        return status
+
     def discard_request(self) -> None:
         """A request nobody picked up must not start an update later."""
         with contextlib.suppress(OSError):
@@ -126,8 +161,8 @@ class UpdateService:
     """Runs one update: safe mode, lie down, message, request, wait.
 
     Safe mode ends when the updater reports a result without having restarted
-    the bridge (a restart ends it by itself), when the updater does not start,
-    or after ``limit_s`` at the latest.
+    the bridge (a restart ends it by itself), when the updater does not start or
+    stops part way, or after ``limit_s`` at the latest.
     """
 
     def __init__(
@@ -171,19 +206,10 @@ class UpdateService:
             return self._check[1], self._check[2]
 
     def last_result(self) -> dict | None:
-        status = self.host.status()
+        status = self.host.progress()
         if not status:
             return None
-        last = {key: status.get(key) for key in ("state", "message", "version", "updated_at")}
-        if last["state"] in _IN_PROGRESS:
-            try:
-                age = datetime.now(timezone.utc) - datetime.fromisoformat(last["updated_at"])
-                stale = age.total_seconds() > self._limit_s
-            except (TypeError, ValueError):
-                stale = True
-            if stale:
-                last["state"] = "interrupted"
-        return last
+        return {key: status.get(key) for key in ("state", "message", "version", "updated_at")}
 
     async def info(self) -> dict:
         latest, check_error = await self.latest_release()
@@ -270,7 +296,10 @@ class UpdateService:
             status = self.host.status()
             if status and status != before:
                 started = True
-                if status.get("state") not in _IN_PROGRESS:
+                state = self.host.progress().get("state")
+                if state == "interrupted":
+                    self._error = "the updater stopped before it finished"
+                if state not in _IN_PROGRESS:
                     return
             if not started and self._clock() - asked >= self._start_timeout_s:
                 self._error = "the updater did not start"
