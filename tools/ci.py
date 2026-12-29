@@ -21,6 +21,9 @@ PACKAGES = (
     "training[dev]",
     "milo-dashboard[dev]",
 )
+# mcp 2 removed FastMCP, which bridge imports. Drop this once the pyproject files
+# of bridge and brain carry the bound themselves.
+CONSTRAINTS = ("mcp<2",)
 PACKAGE_DIRS = tuple(package.split("[")[0] for package in PACKAGES)
 
 
@@ -44,7 +47,7 @@ def main(venv_dir: Path = ROOT / ".venv-ci", run=subprocess.run) -> int:
         install.append([sys.executable, "-m", "venv", "--clear", str(venv_dir)])
     editables = [arg for package in PACKAGES for arg in ("-e", f"./{package}")]
     # -e and its path are separate arguments, so one resolve covers local deps.
-    install.append([python, "-m", "pip", "install", "--quiet", *editables])
+    install.append([python, "-m", "pip", "install", "--quiet", *editables, *CONSTRAINTS])
     install.append([python, "-m", "pip", "check"])
     if not step("install", install, run, env):
         return 1

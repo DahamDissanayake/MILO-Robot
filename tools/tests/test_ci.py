@@ -68,6 +68,12 @@ def test_installs_every_package_without_hardware_or_gpu_extras(tmp_path) -> None
     ]
 
 
+def test_keeps_mcp_below_2_while_the_bridge_needs_fastmcp(tmp_path) -> None:
+    runner = FakeRunner()
+    ci.main(venv_dir=tmp_path, run=runner)
+    assert any("mcp<2" in command for command, _ in runner.calls if "install" in command)
+
+
 def test_each_suite_runs_in_its_own_pytest_process(tmp_path) -> None:
     runner = FakeRunner()
     ci.main(venv_dir=tmp_path, run=runner)
