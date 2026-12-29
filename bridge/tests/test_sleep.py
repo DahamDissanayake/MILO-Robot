@@ -313,3 +313,18 @@ def test_loud_sound_perks_up_only_while_asleep():
         ctl._cancel_perk()
 
     asyncio.run(run())
+
+
+def test_refresh_face_puts_the_sleepy_face_back_only_while_asleep():
+    display = FakeDisplay()
+    ctl = SleepController(FakeRunner(), display)
+
+    async def run():
+        await ctl.refresh_face()
+        assert display.faces == []
+        await ctl.ensure_asleep()
+        display.faces.clear()
+        await ctl.refresh_face()
+        assert display.faces == ["sleepy"]
+
+    asyncio.run(run())

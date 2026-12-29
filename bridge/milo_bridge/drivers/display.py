@@ -91,6 +91,17 @@ def render_status_image(status: dict[str, bool]) -> Image.Image:
     return image
 
 
+def render_message_image(*lines: str) -> Image.Image:
+    """A short notice, one centred line each."""
+    image = Image.new("1", (WIDTH, HEIGHT), 0)
+    draw = ImageDraw.Draw(image)
+    y = (HEIGHT - 12 * len(lines)) // 2
+    for line in lines:
+        draw.text(((WIDTH - int(draw.textlength(line))) // 2, y), line, fill=1)
+        y += 12
+    return image
+
+
 class FaceDisplay:
     def __init__(self, device, assets_dir: Path, rng: random.Random | None = None):
         self._device = device
@@ -178,6 +189,13 @@ class FaceDisplay:
         self.stop_idle()
         self.current_face = None
         await self._show(render_pin_image(pin))
+
+    async def show_message(self, *lines: str) -> None:
+        """Hold a text notice on the screen until the next face."""
+        self._cancel_anim()
+        self.stop_idle()
+        self.current_face = None
+        await self._show(render_message_image(*lines))
 
     async def show_status(self, status: dict[str, bool], seconds: float = 3.0) -> None:
         self._cancel_anim()

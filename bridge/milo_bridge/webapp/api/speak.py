@@ -7,6 +7,8 @@ import shutil
 
 from aiohttp import web
 
+from ..control import SAFE_MODE_ERROR
+
 log = logging.getLogger(__name__)
 WAV_HEADER = 44
 
@@ -36,6 +38,8 @@ async def post_speak(request: web.Request) -> web.Response:
     deps = request.app["deps"]
     body = await request.json()
     client_id = body.get("client", "")
+    if deps.broker is not None and deps.broker.safe_mode:
+        return web.json_response({"error": SAFE_MODE_ERROR})
     if deps.broker is None or not deps.broker.is_web_controller(client_id):
         return web.json_response({"error": "not-controlling"})
     if deps.audio is None:

@@ -3,11 +3,17 @@
 Observation is never brokered — only motion. The brain has motion rights
 implicitly whenever no web client holds the slot. STOP is handled by the
 callers (always allowed) and never routes through acquire.
+
+Safe mode outranks both: while an update is being installed nobody may move
+the robot. It lives in memory only, so a restart clears it.
 """
 from __future__ import annotations
 
 import time
 from typing import Callable
+
+# What every refused motion command says while safe mode is on.
+SAFE_MODE_ERROR = "safe-mode-updating"
 
 
 class ControlBroker:
@@ -17,9 +23,16 @@ class ControlBroker:
         self._on_change = on_change
         self._timeout_s = timeout_s
         self._last_hb: float = 0.0
+        self._safe = False
+
+    @property
+    def safe_mode(self) -> bool:
+        return self._safe
 
     @property
     def owner(self) -> str:
+        if self._safe:
+            return "safe"
         if self._web_owner is not None:
             return "web"
         return "brain" if self._brain else "none"
@@ -28,13 +41,26 @@ class ControlBroker:
         if self._on_change is not None and self.owner != before:
             self._on_change(self.owner)
 
+    def enter_safe_mode(self) -> None:
+        """Take motion rights from everyone. The web pilot is dropped, so
+        leaving safe mode never hands the robot back to a stale tab."""
+        before = self.owner
+        self._safe = True
+        self._web_owner = None
+        self._emit(before)
+
+    def leave_safe_mode(self) -> None:
+        before = self.owner
+        self._safe = False
+        self._emit(before)
+
     def set_brain_connected(self, connected: bool) -> None:
         before = self.owner
         self._brain = connected
         self._emit(before)
 
     def acquire_web(self, client_id: str) -> bool:
-        if self._web_owner is not None and self._web_owner != client_id:
+        if self._safe or (self._web_owner is not None and self._web_owner != client_id):
             return False
         before = self.owner
         self._web_owner = client_id
@@ -66,7 +92,7 @@ class ControlBroker:
         return True
 
     def allow_brain_motion(self) -> bool:
-        return self._web_owner is None
+        return not self._safe and self._web_owner is None
 
     def is_web_controller(self, client_id: str) -> bool:
         return self._web_owner == client_id

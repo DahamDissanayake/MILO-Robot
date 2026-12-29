@@ -34,6 +34,9 @@ class NullDisplay:
     async def show_pin(self, pin: str) -> None:
         pass
 
+    async def show_message(self, *lines: str) -> None:
+        pass
+
     async def show_status(self, status: dict[str, bool], seconds: float = 3.0) -> None:
         pass
 

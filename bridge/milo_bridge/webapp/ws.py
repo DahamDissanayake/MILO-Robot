@@ -9,6 +9,7 @@ import uuid
 
 from aiohttp import WSMsgType, web
 
+from .control import SAFE_MODE_ERROR
 from .motion import MotionService
 from .telemetry import collect_telemetry, imu_snapshot
 
@@ -49,7 +50,8 @@ async def _handle_text(app, ws, client_id: str, data: dict) -> None:
             return
         ok = broker.acquire_web(client_id) if data.get("take") else (broker.release_web(client_id) or True)
         if not ok:
-            await ws.send_json({"t": "err", "for": "control", "error": "held-by-other"})
+            error = SAFE_MODE_ERROR if broker.safe_mode else "held-by-other"
+            await ws.send_json({"t": "err", "for": "control", "error": error})
         _broadcast_owner(app)
         return
     if t == "stop":
