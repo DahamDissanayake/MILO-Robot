@@ -152,11 +152,10 @@ class RobotServer:
 
     async def _on_connection(self, ws) -> None:
         sock = MiloSocket(ws)
-        pin = self.pairing.pin_for_incoming()
         try:
             peer = await robot_handshake(
                 sock, self._cfg.robot_id, self._cfg.robot_name, self._store,
-                pending_pin=pin, mcp_port=self._cfg.mcp_port,
+                pairing=self.pairing.attempt, mcp_port=self._cfg.mcp_port,
             )
         except HandshakeError as exc:
             log.warning("refused connection: %s", exc)
@@ -170,12 +169,6 @@ class RobotServer:
             log.warning("rejecting duplicate connection: %s already connected", peer.id)
             await sock.close(4002, "this brain already has a connection open")
             return
-        if pin is not None:
-            # A connection completed while pairing mode was on -- whether
-            # it was this exact PIN's new pairing or an already-paired
-            # brain reconnecting during the window, the window has served
-            # its purpose; close it so the PIN stops being valid/shown.
-            await self.pairing.exit_pairing_mode()
         log.info("brain connected: %s (%s)", peer.name, peer.id)
         self.connected_brains[peer.id] = peer
         self._brain_socks[peer.id] = sock

@@ -97,6 +97,13 @@ def create_app(deps: WebDeps) -> web.Application:
     register_routes(app)
     from .ws import register_ws
     register_ws(app)
+    if deps.robot_server is not None:
+        # Pairing also ends without a button press (paired, timed out, too
+        # many wrong PINs); tell every open dashboard.
+        from .ws import broadcast_json
+        deps.robot_server.pairing.on_change = (
+            lambda on: broadcast_json(app, {"t": "pairing", "on": on})
+        )
     if deps.log_buffer is not None:
         from .ws import broadcast_json
         deps.log_buffer.on_line = lambda line: broadcast_json(app, {"t": "log", "line": line})

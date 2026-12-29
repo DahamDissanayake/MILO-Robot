@@ -5,7 +5,7 @@ import pytest
 
 from milo_common import auth
 from milo_common.auth import PairedStore
-from milo_common.handshake import HandshakeError, brain_handshake, robot_handshake
+from milo_common.handshake import BadPinError, HandshakeError, brain_handshake, robot_handshake
 from milo_common.testing import socket_pair
 
 ROBOT_ID, BRAIN_ID = "milo-abc", "brain-xyz"
@@ -97,8 +97,9 @@ def test_pairing_with_wrong_pin_refused(tmp_path):
         robot_handshake(rs, ROBOT_ID, "milo", robot_store, pending_pin="1234"),
         brain_handshake(bs, BRAIN_ID, "desk", "large", brain_store, request_pin=request_pin),
     )
-    assert isinstance(robot_result, HandshakeError)
+    assert isinstance(robot_result, BadPinError)
     assert isinstance(brain_result, HandshakeError)
+    assert "bad_pin" in str(brain_result)
     assert not robot_store.is_paired(BRAIN_ID)
 
 

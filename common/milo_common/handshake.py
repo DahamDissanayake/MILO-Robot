@@ -25,6 +25,7 @@ The PIN itself never crosses the network — only an HMAC proof of it.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext, suppress
 from dataclasses import dataclass
 
 from . import auth, protocol
@@ -34,6 +35,10 @@ from .protocol import MiloSocket, PROTOCOL_VERSION
 
 class HandshakeError(Exception):
     """Authentication or pairing failed; the connection must be closed."""
+
+
+class BadPinError(HandshakeError):
+    """A pairing proof was checked against the PIN and did not match."""
 
 
 @dataclass(frozen=True)
@@ -63,12 +68,16 @@ async def robot_handshake(
     store: PairedStore,
     pending_pin: str | None = None,
     mcp_port: int = 0,
+    pairing: Callable[[], AbstractAsyncContextManager[str | None]] | None = None,
 ) -> Peer:
     """Run the robot side. ``pending_pin`` is a PIN already generated and
     shown on the OLED *before* this connection arrived -- the caller owns
     when/how it's displayed (see bridge/milo_bridge/net/pairing.py). Its
     absence means "not currently in pairing mode", so an unpaired brain is
-    refused outright, same as before. ``mcp_port`` is this robot's
+    refused outright, same as before. ``pairing`` replaces ``pending_pin``
+    for a caller that limits attempts: it is entered only for an unpaired
+    brain, yields the PIN valid at that moment (or None), and sees a
+    BadPinError raised out of it for each wrong guess. ``mcp_port`` is this robot's
     movement/face/speech/IMU MCP server port, advertised to the brain so
     it can reach it without a second discovery mechanism."""
     await sock.send(
@@ -82,10 +91,18 @@ async def robot_handshake(
 
     token = store.token_for(peer.id)
     if token is None:
-        if pending_pin is None:
-            await sock.send(protocol.T_ERROR, code="unpaired")
-            raise HandshakeError(f"brain {peer.id} is not paired")
-        return await _robot_pairing(sock, robot_id, peer, store, pending_pin)
+        try:
+            async with pairing() if pairing else nullcontext(pending_pin) as pin:
+                if pin is None:
+                    await sock.send(protocol.T_ERROR, code="unpaired")
+                    raise HandshakeError(f"brain {peer.id} is not paired")
+                return await _robot_pairing(sock, robot_id, peer, store, pin)
+        except BadPinError:
+            # Told only after the guess has been counted, so hanging up
+            # cannot dodge the count.
+            with suppress(Exception):
+                await sock.send(protocol.T_ERROR, code="bad_pin")
+            raise
 
     # Authenticate the brain.
     nonce = auth.make_challenge()
@@ -114,8 +131,8 @@ async def _robot_pairing(
     await sock.send(protocol.T_PAIR_BEGIN, nonce=nonce.hex())
     reply = await _expect(sock, protocol.T_PAIR_PIN)
     if not auth.verify(expected_token, nonce, bytes.fromhex(reply["response"])):
-        await sock.send(protocol.T_ERROR, code="bad_pin")
-        raise HandshakeError("pairing failed: wrong PIN")
+        # Nothing may be awaited before this: see robot_handshake.
+        raise BadPinError("pairing failed: wrong PIN")
     store.add(peer.id, expected_token, name=peer.name)
     await sock.send(protocol.T_AUTH_OK)
     return peer
