@@ -7,7 +7,7 @@ LLM for a reply, and streams the spoken answer back to the robot.
 
 ```
 robot mic ──audio──► VAD (detect speech, endpoint on silence)
-                         └─► Whisper ASR ──text──► Ollama LLM ──reply──► Piper TTS ──audio──► robot speaker
+                         └─► segment queue ──► Whisper ASR ──text──► Ollama LLM ──reply──► Piper TTS ──audio──► robot speaker
 robot cam ──video──► face vision ──► (identity is optional context, never a gate)
 ```
 
@@ -28,6 +28,27 @@ it). Nothing here needs a robot/Pi redeploy.
     phrase.
   - `VadSegmenter` `min_silence_ms=700` — a natural mid-sentence pause no longer
     splits one sentence into fragments.
+
+- **Segment queue** — `session.py`. Speech that finishes while Milo is still
+  transcribing or thinking about an earlier segment is not lost. One worker takes
+  segments in the order they were heard.
+  - At most **3** segments wait, besides the one being processed. When the queue
+    is full the oldest waiting one is dropped and the brain log says so
+    (`speech queue full, dropping the oldest waiting segment`).
+  - **Milo does not queue his own voice.** The reply is sent faster than it
+    plays, so the brain works out when playback ends from the audio length
+    (16 kHz, 16-bit, mono) plus 0.5 s (`PLAYBACK_TAIL_S`), and a reply sent
+    during an earlier one is added to the end of it. A segment that overlaps that
+    period is ignored (`ignoring speech captured while Milo was speaking`), so
+    you cannot talk over Milo: a sentence still in progress when he starts
+    replying is ignored as a whole. The check uses when the brain received the
+    audio, not when the segment leaves the queue.
+  - The reply is the only speech a conversation turn can produce. The robot's
+    `speak` tool plays audio the brain cannot time, so it is never offered to the
+    LLM and a call to it is refused (`WITHHELD_TOOLS` in `llm/agent.py`).
+  - A segment that fails is logged and the next one still runs. When the robot
+    disconnects, waiting segments are discarded and the session's background
+    tasks are cancelled.
 
 - **ASR (speech→text)** — `pipelines/asr.py`, faster-whisper. Loads the model on
   connect (see warm-up) and runs it on the **NVIDIA GPU** when one is present

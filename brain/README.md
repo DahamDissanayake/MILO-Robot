@@ -66,7 +66,7 @@ architecture), see the [top-level README](../README.md) and
      stereo mic pair
    - `llm/agent.py` — the `CognitionAgent`: builds context from the robot's
      graph, talks to Ollama, runs a bounded **tool-calling loop** so the LLM
-     can actually move the robot, change its face, or speak on demand
+     can actually move the robot or change its face
    - `pipelines/tts.py` — Piper text-to-speech, chunked back to the robot
      over the wire
 4. **Calls the robot's own MCP server** (`mcp_client.py`) to execute
@@ -339,7 +339,7 @@ client against the robot — see below.
                                                 ▼                 │
                                     mcp_client.py (MiloMcpClient) │
                                     calls run_pose/walk/set_face/ │
-                                    speak/get_imu_state/... on    │
+                                    get_imu_state/... on          │
                                     the robot's own MCP server    │
                                                                   │
                           reply text ──► tts.py (PiperTts) ──────┘
@@ -363,8 +363,9 @@ client against the robot — see below.
   cognition loop: builds context from the robot's knowledge graph, sends it
   to Ollama with the robot's MCP tool schemas attached, and runs a bounded
   (`MAX_TOOL_ROUNDS`) loop letting the model call tools (move, change face,
-  speak unprompted, check IMU/status) before producing its final spoken
-  reply. Also owns the unknown-person naming flow (asks for a name, writes a
+  check IMU/status) before producing its final spoken reply. The bridge's
+  `speak` tool is withheld (`WITHHELD_TOOLS`), so Milo only talks through
+  that reply. Also owns the unknown-person naming flow (asks for a name, writes a
   new graph node, waves and looks excited via direct MCP calls).
 - **`mcp_client.py`** — `MiloMcpClient`, a thin wrapper over the official
   `mcp` Python SDK's Streamable HTTP client, scoped to one robot's MCP
