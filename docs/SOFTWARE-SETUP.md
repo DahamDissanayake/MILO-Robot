@@ -305,6 +305,8 @@ The TUI opens. Then:
 
 If Milo doesn't show up in step 2, some routers don't forward mDNS multicast between WiFi clients even on the same network. Press **`i`** for **Connect by IP** instead and type the IP shown on the robot's Brain card directly — this bypasses discovery entirely.
 
+**After an upgrade** that replaces the pairing method, old tokens are refused and each brain has to be paired once more, the same way. A human MCP client needs a new token from `python -m milo_bridge.cli mcp-pair --name <name>`; `python -m milo_bridge.cli paired` lists what still has to be paired again.
+
 Pair every brain machine the same way. Verify: live video and mic levels appear in the brain's debug window; kill one brain and Milo fails over to the other within ~10 s (the surviving brain's own reconnect loop picks it up); kill both and Milo sleeps.
 
 ### 4.5 Full AI stack (when you reach the cognition phase)

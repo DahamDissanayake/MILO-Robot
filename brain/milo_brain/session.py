@@ -282,7 +282,9 @@ def _idle(task: asyncio.Task | None) -> bool:
 class CognitionSessionFactory:
     """Builds the production pipeline stack once and a session per robot."""
 
-    def __init__(self, cfg: BrainConfig, rate_tracker: TokenRateTracker | None = None):
+    def __init__(
+        self, cfg: BrainConfig, rate_tracker: TokenRateTracker | None = None, store=None,
+    ):
         from milo_common.auth import PairedStore
 
         from .llm.agent import OllamaClient
@@ -291,7 +293,7 @@ class CognitionSessionFactory:
         from .pipelines.vision import FaceVision
 
         self._cfg = cfg
-        self._store = PairedStore(cfg.paired_path)
+        self._store = store if store is not None else PairedStore(cfg.paired_path)
         self._asr = WhisperAsr(cfg.whisper_model)
         self._vision = FaceVision(analysis_fps=cfg.vision_fps)
         from pathlib import Path

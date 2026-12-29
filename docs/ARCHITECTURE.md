@@ -46,7 +46,7 @@ MILO-Robot/
 │   ├── pyproject.toml             # package: milo-common
 │   ├── milo_common/
 │   │   ├── protocol.py            # WebSocket message framing (JSON + binary), msg types
-│   │   └── auth.py                # PIN pairing, HKDF token derivation, HMAC handshake
+│   │   └── auth.py                # SPAKE2 PIN pairing, paired store, HMAC auth
 │   └── tests/
 │
 ├── bridge/                        # ═══ RASPBERRY PI SERVICE (milo-bridge) ═══
@@ -178,8 +178,15 @@ The robot is the WebSocket server and mDNS advertiser; a brain discovers it and 
 1. User clicks **Enter Pairing Mode** on the robot's web dashboard (Brain card) → the robot generates a 4-digit PIN, renders it on the OLED, and flips its mDNS `pairing` TXT flag on.
 2. In the brain app's **Connect Robots** tab, the user refreshes, sees the robot listed as pairing-available, and selects it.
 3. The brain dials in; the robot's handshake reactively requests the PIN, which pops a modal in the brain's TUI — the user types the code shown on the robot's face.
-4. Both sides derive `token = HKDF(PIN, salt=robot_id‖brain_id)` and persist it (`~/.milo/paired.json` on the Pi, `~/.milo-brain/paired.json` on the brain); the robot closes pairing mode automatically.
-5. Every later session opens with an HMAC challenge–response over that token (fresh nonce per session; replays refused) — no PIN prompt, no manual step. Failure → disconnect. Unpaired machines never get past this.
+4. Both sides run **SPAKE2** with the PIN as the password (robot = side A, brain = side B, bound to both ids). The exchange gives a strong shared key: a recording of it cannot be used to test PIN guesses, and someone taking part gets one guess per attempt.
+   - `pair_begin {pake}` (robot) → `pair_pin {pake, confirm}` (brain) → `auth_ok {confirm}` (robot). `confirm` is an HMAC over the transcript, with a separate label for each side.
+   - The robot checks the brain's proof before it sends its own or saves anything; the brain saves only after checking the robot's. A wrong or malformed proof counts towards the 3-guess limit and stores nothing.
+5. Each side saves `token = HKDF(key, salt=robot_id‖brain_id, info="milo-pairing-v2")` with a scheme marker (`~/.milo/paired.json` on the Pi, `~/.milo-brain/paired.json` on the brain); the robot closes pairing mode automatically.
+6. Every later session opens with an HMAC challenge–response over that token (fresh nonce per session; replays refused) — no PIN prompt, no manual step. Failure → disconnect. Unpaired machines never get past this. The same token is the bearer token for the robot's MCP server.
+
+**Upgrading.** Tokens made before SPAKE2 came from the PIN alone, so entries without the scheme marker are refused: both sides say the brain must be paired again, and a human MCP client needs a new token (`python -m milo_bridge.cli mcp-pair --name <name>`).
+
+**Versions.** `hello` carries `proto` (currently 3). On a mismatch the connection is refused and the brain shows which side needs updating.
 
 ### 3.4 Robot discovery, failover, sleep
 

@@ -55,7 +55,7 @@ architecture), see the [top-level README](../README.md) and
    chosen from the TUI's **Connect Robots** tab.
 2. **Authenticates/pairs** with the robot it connects to (PIN-based first
    contact — triggered by the robot's "Enter Pairing Mode" — then a stored
-   HKDF trust token for every session after).
+   trust token for every session after).
 3. **Runs the cognition pipeline** per connected robot:
    - `pipelines/vad.py` — voice activity detection, segments the incoming
      mic stream into utterances
@@ -312,6 +312,10 @@ just observe until the robot's webapp switches control to a different one
    again for this robot/brain pair; every future connection
    re-authenticates automatically via HMAC challenge-response, with the
    brain reconnecting on its own.
+
+A brain paired with a release that derived the token from the PIN alone has
+to be paired once more: the dashboard and Connect Robots say so. If the robot
+and brain run different protocol versions, the brain says which one to update.
 
 Once paired, the robot's `T_HELLO` handshake also advertises its own MCP
 server address (`mcp_port`); the brain resolves this into a full `mcp_url`
