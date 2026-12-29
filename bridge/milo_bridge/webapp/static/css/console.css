@@ -219,6 +219,11 @@
 #bridge-log { margin: 0 16px 16px; }
 #bridge-log .panel-body { max-height: 220px; overflow-y: auto; }
 
+/* software update */
+.update-state { margin: 8px 0; }
+.update-state.available { font-weight: 600; color: var(--ok); }
+.update-note { font-size: 12px; margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; }
+
 /* memory graph */
 #memory-graph { margin: 0 16px 16px; }
 .graph-search { display: flex; gap: 6px; margin-bottom: 8px; }

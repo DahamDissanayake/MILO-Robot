@@ -25,9 +25,11 @@ export function initStatusBar(el, bus, { onToolsToggle } = {}) {
   const owner = el.querySelector("#owner-label");
   const btnControl = el.querySelector("#btn-control");
   bus.on("_open", () => dot.classList.add("live"));
-  bus.on("_close", () => { dot.classList.remove("live"); owner.textContent = "owner: —"; });
+  bus.on("_close", () => { dot.classList.remove("live"); owner.textContent = "owner: —"; btnControl.disabled = false; });
   bus.on("control", (m) => {
-    owner.textContent = `owner: ${m.owner}`;
+    const safe = m.owner === "safe";  // an update is being installed
+    owner.textContent = safe ? "owner: safe mode" : `owner: ${m.owner}`;
+    btnControl.disabled = safe;
     btnControl.textContent = m.you ? "Release Control" : "Take Control";
     btnControl.classList.toggle("active", m.you);
   });

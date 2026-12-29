@@ -514,7 +514,8 @@ class Updater:
 
         say(f"{name} did not come up: {problem}")
         undo_problem = self._switch_back(fallback)
-        if made:
+        # Not while current still points at it: there would be nothing to run.
+        if made and link_name(self.current) != name:
             self._remove_release(name)
         if undo_problem:
             self._status("rollback_failed", f"{problem}; after going back to {fallback}: {undo_problem}")

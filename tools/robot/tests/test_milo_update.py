@@ -497,3 +497,20 @@ def test_the_link_is_a_real_symlink_replaced_in_place(tmp_path) -> None:
     mu.set_link(tmp_path / "current", "two")
     assert os.readlink(tmp_path / "current") == os.path.join("releases", "two")
     assert [path.name for path in tmp_path.iterdir()] == ["current"]
+
+
+def test_the_new_version_is_kept_while_current_still_points_at_it(robot, monkeypatch) -> None:
+    """If the link cannot be moved back, deleting the version would leave nothing to run."""
+    robot.bad.add(TAG)
+    set_link = mu.set_link
+
+    def only_forwards(link, name):
+        if link.name == "current" and name == "old":
+            raise OSError("read-only file system")
+        set_link(link, name)
+
+    monkeypatch.setattr(mu, "set_link", only_forwards)
+    assert robot.updater().update() == 1
+    assert robot.current() == TAG
+    assert TAG in robot.releases()
+    assert robot.status()["state"] == "rollback_failed"

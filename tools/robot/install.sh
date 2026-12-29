@@ -58,7 +58,36 @@ ExecStartPre=-$BIN_DIR/milo-update --recover
 ExecStart=
 ExecStart=$ROOT_DIR/current/.venv/bin/python -m milo_bridge.main
 UNIT
+
+# The dashboard's Update button. The bridge cannot run the updater itself, since
+# updating restarts the bridge: it creates this file, and systemd runs
+# milo-update in a service of its own. No new sudo rights are needed.
+UPDATE_REQUEST=$MILO_HOME/.milo/update-request
+cat >"$ETC_DIR/systemd/system/milo-update.service" <<UNIT
+[Unit]
+Description=Update Milo to the latest release
+
+[Service]
+Type=oneshot
+User=$SERVICE_USER
+# Removed first, so that the path unit does not start this again.
+ExecStartPre=/bin/rm -f $UPDATE_REQUEST
+ExecStart=$BIN_DIR/milo-update
+# Stops a stalled update; the bridge leaves safe mode a little later.
+TimeoutStartSec=5400
+UNIT
+cat >"$ETC_DIR/systemd/system/milo-update.path" <<UNIT
+[Unit]
+Description=Start an update asked for from the Milo dashboard
+
+[Path]
+PathExists=$UPDATE_REQUEST
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 systemctl daemon-reload
+systemctl enable --now milo-update.path
 
 echo "Done. milo-bridge uses $ROOT_DIR/current from its next start."
 echo "Try: milo-update --status"

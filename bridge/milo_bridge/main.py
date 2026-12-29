@@ -184,6 +184,7 @@ async def main() -> None:
         broker=broker, media_hub=hub, log_buffer=log_buffer, crash_log=crash_log,
         hardware_status=hardware_status, robot_server=robot_server,
         get_link_state=lambda: robot_server.link_state,
+        sleep=sleep_controller,
     )
     web_task = asyncio.create_task(start_web(web_deps)) if cfg.web_enabled else None
 

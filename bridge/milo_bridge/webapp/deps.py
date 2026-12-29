@@ -30,3 +30,5 @@ class WebDeps:
     hardware_status: dict[str, bool]  # servos/display/imu/camera/audio presence at boot
     get_link_state: Callable[[], str]
     robot_server: Any = None  # RobotServer -- .connected_brains, .active_brain_id, .pairing, .advertiser, .paired_brains()
+    sleep: Any = None       # SleepController
+    updater_host: Any = None  # update.UpdaterHost; None means the real Pi paths
