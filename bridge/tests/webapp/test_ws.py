@@ -3,10 +3,29 @@ import json
 
 import aiohttp
 
+from milo_bridge.net.pairing import PairingController
 from milo_bridge.webapp.control import ControlBroker
 from milo_bridge.webapp.media_hub import MediaHub
 from .client_helpers import authed_client
 from .fakes import FakeAudio, FakePeer, FakeRobotServer, make_deps
+
+
+class _PinDisplay:
+    async def show_pin(self, pin):
+        pass
+
+    def stop_idle(self):
+        pass
+
+    def start_idle(self):
+        pass
+
+
+class _Updatable:
+    pairing = False
+
+    def update(self, *, pairing):
+        self.pairing = pairing
 
 
 async def _ws(deps):
@@ -321,6 +340,22 @@ async def test_exit_pairing_mode_broadcasts_off():
         assert data == {"t": "pairing", "on": False}
         assert rs.pairing.exited == 1
         assert rs.advertiser.pairing is False
+    finally:
+        await client.close()
+
+
+async def test_pairing_ending_on_its_own_is_broadcast_as_off():
+    rs = FakeRobotServer()
+    rs.advertiser = _Updatable()
+    rs.pairing = PairingController(rs.advertiser, _PinDisplay())
+    deps = make_deps(broker=ControlBroker(), robot_server=rs)
+    client, ws = await _ws(deps)
+    try:
+        await _recv_json_until(ws, "hello")
+        await rs.pairing.enter_pairing_mode()
+        assert await _recv_json_until(ws, "pairing") == {"t": "pairing", "on": True}
+        await rs.pairing.exit_pairing_mode()  # no button press involved
+        assert await _recv_json_until(ws, "pairing") == {"t": "pairing", "on": False}
     finally:
         await client.close()
 
