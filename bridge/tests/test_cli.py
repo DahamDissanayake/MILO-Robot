@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from milo_bridge import cli
@@ -31,3 +33,14 @@ def test_mcp_pair_refuses_to_clobber_an_existing_peer(tmp_path, monkeypatch, cap
         cli.main(["mcp-pair", "--name", "my-laptop"])
 
     assert PairedStore(cfg.paired_path).token_for("my-laptop") == first_token
+
+
+def test_paired_lists_which_peers_must_be_paired_again(tmp_path, monkeypatch, capsys):
+    cfg = BridgeConfig(data_dir=str(tmp_path))
+    monkeypatch.setattr(BridgeConfig, "load", classmethod(lambda cls: cfg))
+    cfg.paired_path.write_text(json.dumps({"old": {"token": "00" * 32, "name": "o", "priority": 0}}))
+    PairedStore(cfg.paired_path).add("new", b"\x01" * 32)
+
+    cli.main(["paired"])
+
+    assert capsys.readouterr().out.splitlines() == ["new", "old (must be paired again)"]

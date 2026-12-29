@@ -14,7 +14,8 @@ milo_common/
   handshake.py   connection handshake for both sides (robot is always the
                  WebSocket client) — paired and first-contact flows
   auth.py        pairing (PIN-based first contact) and per-session
-                 authentication (stored HKDF trust token, HMAC challenge-response)
+                 authentication (SPAKE2 key exchange at pairing, HMAC
+                 challenge-response afterwards)
   testing.py     test doubles shared by the common/bridge/brain test suites
 ```
 

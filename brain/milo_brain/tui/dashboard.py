@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
@@ -32,6 +33,8 @@ class ConnectionPanel(Static):
         last_error: str | None,
         retry_in: float | None,
         attempt: int,
+        notice: str | None = None,
+        pair_again: list[str] | None = None,
     ) -> None:
         lines = ["[b]Connection[/b]"]
         if link_state == "connected" and robot_name:
@@ -49,6 +52,13 @@ class ConnectionPanel(Static):
             lines.append("Robot: disconnected (press c to connect, r to reconnect)")
         else:
             lines.append("Robot: no robot connected")
+        if notice:
+            lines.append(f"[b]{escape(notice)}[/b]")
+        if pair_again:
+            lines.append(
+                f"[b]Must be paired again: {escape(', '.join(pair_again))}[/b] "
+                "(turn on pairing mode on the robot, then press c)"
+            )
         lines.append(f"Paired robots: {paired_count}")
         if link_state != "connected" and last_connected is not None:
             host, port = last_connected
@@ -197,6 +207,8 @@ class DashboardScreen(Screen):
             connector.last_error,
             retry_in,
             connector.consecutive_drops,
+            connector.notice,
+            connector.stale_names(),
         )
         llm_status = factory.llm_status() if factory is not None else ("unknown", None)
         self.query_one(ModelPanel).render_model(

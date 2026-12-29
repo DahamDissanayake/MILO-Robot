@@ -147,8 +147,13 @@ class RobotServer:
 
     def paired_brains(self) -> list[dict]:
         """[{'id':..., 'name':...}] for the webapp's Brain card -- brains
-        this robot knows about, whether or not one is online right now."""
-        return [{"id": pid, "name": self._store.name_for(pid)} for pid in self._store.peer_ids()]
+        this robot knows about, whether or not one is online right now.
+        One paired the old way also has 'needs_pairing': True."""
+        store = self._store
+        return [{"id": pid, "name": store.name_for(pid)} for pid in store.peer_ids()] + [
+            {"id": pid, "name": store.name_for(pid), "needs_pairing": True}
+            for pid in store.stale_ids()
+        ]
 
     async def _on_connection(self, ws) -> None:
         sock = MiloSocket(ws)

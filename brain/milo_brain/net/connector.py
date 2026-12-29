@@ -14,7 +14,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 from milo_common.auth import PairedStore
-from milo_common.handshake import HandshakeError, Peer, brain_handshake
+from milo_common.handshake import (
+    HandshakeError, PairAgainError, Peer, VersionMismatchError, brain_handshake,
+)
 from milo_common.protocol import MiloSocket
 
 from .discovery import RobotDiscovery, select_robot
@@ -68,11 +70,13 @@ class RobotConnectorManager:
         session_handler: RobotHandler,
         discovery: RobotDiscovery | None = None,
         connect=None,
+        store: PairedStore | None = None,
     ):
         self._cfg = cfg
         self._request_pin = request_pin
         self._session_handler = session_handler
-        self._store = PairedStore(cfg.paired_path)
+        # Pass the process's store in: a second copy would not see new pairings.
+        self._store = store if store is not None else PairedStore(cfg.paired_path)
         self.discovery = discovery or RobotDiscovery()  # public: ConnectRobotsScreen reads .snapshot()
         self._connect = connect
         self.connected_robot: Peer | None = None
@@ -81,6 +85,9 @@ class RobotConnectorManager:
         self.link_state: str = "idle"
         self.link_target: tuple[str, int] | None = None  # host:port currently being dialed
         self.last_error: str | None = None  # most recent connect/handshake failure
+        # A failure only the user can fix (update one side, or pair again),
+        # shown on the dashboard until a connect succeeds.
+        self.notice: str | None = None
         self.retry_at: float | None = None  # time.monotonic() deadline for the next attempt
         self._manual_target: str | None = None
         self._manual_host_target: tuple[str, int] | None = None
@@ -110,6 +117,13 @@ class RobotConnectorManager:
 
     def is_paired(self, robot_id: str) -> bool:
         return self._store.is_paired(robot_id)
+
+    def needs_repairing(self, robot_id: str) -> bool:
+        return self._store.needs_repairing(robot_id)
+
+    def stale_names(self) -> list[str]:
+        """Robots paired the old way, which have to be paired again."""
+        return [self._store.name_for(rid) or rid for rid in self._store.stale_ids()]
 
     def request_manual_connect(self, robot_id: str) -> None:
         """The "Connect" action from the Connect Robots tab, for a robot
@@ -230,6 +244,7 @@ class RobotConnectorManager:
                 self.link_state = "connected"
                 self.last_connected = _parse_host_port(url)
                 self.consecutive_drops = 0
+                self.notice = None
                 try:
                     await self._session_handler(sock, peer)
                 finally:
@@ -241,6 +256,8 @@ class RobotConnectorManager:
             self.link_state = "idle"
             self.last_error = f"handshake failed: {exc}"
             self.last_attempt_error = (this_attempt, self.last_error)
+            if isinstance(exc, (PairAgainError, VersionMismatchError)):
+                self.notice = str(exc)
             log.warning("handshake with %s failed: %s", url, exc)
             await self._wait_before_retry(self._cfg.reconnect_seconds)
         except Exception as exc:  # connection drop -> fail over on next tick

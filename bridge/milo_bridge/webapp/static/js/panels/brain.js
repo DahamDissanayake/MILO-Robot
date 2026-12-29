@@ -49,7 +49,7 @@ export default {
             </li>`).join("")
         : "";
       listEl.innerHTML = r.paired.length
-        ? r.paired.map((b) => `<li>${b.name}${connectedIds.has(b.id) ? " (online)" : ""}</li>`).join("")
+        ? r.paired.map((b) => `<li>${b.name}${connectedIds.has(b.id) ? " (online)" : ""}${b.needs_pairing ? " (must be paired again)" : ""}</li>`).join("")
         : `<li class="muted">No paired brains yet</li>`;
       setButton(r.pairing);
     }

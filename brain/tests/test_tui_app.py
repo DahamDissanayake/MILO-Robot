@@ -24,6 +24,7 @@ class FakeConnector:
         self.connected_robot = None
         self.last_connected = None
         self._request_pin = None
+        self.notice = None
         self._manual_targets: list[str] = []
         self.reconnect_requested = 0
         self._reconnect_result = True
@@ -33,6 +34,12 @@ class FakeConnector:
 
     def paired_ids(self):
         return []
+
+    def stale_names(self):
+        return []
+
+    def needs_repairing(self, robot_id):
+        return False
 
     def is_paired(self, robot_id):
         return False

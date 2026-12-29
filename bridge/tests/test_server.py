@@ -3,12 +3,14 @@ pairs, tracks connection state, refuses. Mirrors the old
 brain/tests/test_server_integration.py's structure, role-swapped."""
 
 import asyncio
+import json
+import secrets
 import logging
 
 import pytest
 import websockets
 
-from milo_common.auth import PairedStore, derive_token, respond
+from milo_common.auth import BRAIN, TOKEN_BYTES, PairedStore, PairingExchange
 from milo_common.handshake import HandshakeError, Peer, brain_handshake
 from milo_common.protocol import (
     PROTOCOL_VERSION, T_HELLO, T_PAIR_BEGIN, T_PAIR_PIN, MiloSocket,
@@ -73,7 +75,7 @@ async def wait_until(predicate, timeout: float = 5.0) -> None:
 
 @pytest.fixture()
 def paired_stores(tmp_path):
-    token = derive_token("123456", "milo-1", "brain-test")
+    token = secrets.token_bytes(TOKEN_BYTES)
     robot_store = PairedStore(tmp_path / "robot" / "paired.json")
     robot_store.add("brain-test", token)
     brain_store = PairedStore(tmp_path / "brain" / "paired.json")
@@ -171,9 +173,9 @@ def test_two_different_brains_can_be_connected_at_once(tmp_path):
         # must land on disk *before* the server (and its own PairedStore)
         # is built, not after.
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
-        token_a = derive_token("111111", "milo-1", "brain-a")
+        token_a = secrets.token_bytes(TOKEN_BYTES)
         robot_store.add("brain-a", token_a)
-        token_b = derive_token("222222", "milo-1", "brain-b")
+        token_b = secrets.token_bytes(TOKEN_BYTES)
         robot_store.add("brain-b", token_b)
         brain_a_store = PairedStore(tmp_path / "a" / "paired.json")
         brain_a_store.add("milo-1", token_a)
@@ -207,7 +209,7 @@ def test_two_different_brains_can_be_connected_at_once(tmp_path):
 def test_same_brain_identity_cannot_connect_twice_concurrently(tmp_path):
     async def main():
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
-        token = derive_token("111111", "milo-1", "brain-a")
+        token = secrets.token_bytes(TOKEN_BYTES)
         robot_store.add("brain-a", token)
         brain_store = PairedStore(tmp_path / "a" / "paired.json")
         brain_store.add("milo-1", token)
@@ -238,9 +240,9 @@ def test_same_brain_identity_cannot_connect_twice_concurrently(tmp_path):
 def test_active_brain_hands_off_to_the_remaining_one_on_disconnect(tmp_path):
     async def main():
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
-        token_a = derive_token("111111", "milo-1", "brain-a")
+        token_a = secrets.token_bytes(TOKEN_BYTES)
         robot_store.add("brain-a", token_a)
-        token_b = derive_token("222222", "milo-1", "brain-b")
+        token_b = secrets.token_bytes(TOKEN_BYTES)
         robot_store.add("brain-b", token_b)
         brain_a_store = PairedStore(tmp_path / "a" / "paired.json")
         brain_a_store.add("milo-1", token_a)
@@ -367,9 +369,11 @@ async def reach_pairing_step(ws, brain_id: str):
     return sock, begin
 
 
-def answer(begin, pin: str, brain_id: str) -> str:
-    token = derive_token(pin, "milo-1", brain_id)
-    return respond(token, bytes.fromhex(begin["nonce"])).hex()
+def answer(begin, pin: str, brain_id: str) -> dict:
+    """The pair_pin fields a brain holding this PIN would send."""
+    exchange = PairingExchange(BRAIN, pin, "milo-1", brain_id)
+    keys = exchange.finish(bytes.fromhex(begin["pake"]))
+    return {"pake": exchange.message.hex(), "confirm": keys.brain_confirm.hex()}
 
 
 def run_with_server(tmp_path, scenario):
@@ -429,7 +433,7 @@ def test_a_wrong_guess_counts_even_if_the_client_hangs_up_at_once(tmp_path):
         for i, guess in enumerate(wrong_pins(pin, 3)):
             ws = await websockets.connect(f"ws://127.0.0.1:{port}")
             sock, begin = await reach_pairing_step(ws, f"rude-{i}")
-            await sock.send(T_PAIR_PIN, response=answer(begin, guess, f"rude-{i}"))
+            await sock.send(T_PAIR_PIN, **answer(begin, guess, f"rude-{i}"))
             ws.transport.abort()
         await wait_until(lambda: server.pairing.current_pin is None)
 
@@ -463,7 +467,7 @@ def test_paired_brain_connects_while_another_brain_is_pairing(tmp_path, paired_s
                 await wait_until(lambda: "brain-test" in server.connected_brains)
                 # The reconnect leaves the newcomer's pairing window alone.
                 assert server.pairing.current_pin == pin
-                await sock_new.send(T_PAIR_PIN, response=answer(begin, pin, "newcomer"))
+                await sock_new.send(T_PAIR_PIN, **answer(begin, pin, "newcomer"))
                 assert (await asyncio.wait_for(sock_new.recv(), 5)).t == "auth_ok"
                 await wait_until(lambda: server.pairing.current_pin is None)
 
@@ -497,3 +501,16 @@ def test_the_pin_is_never_logged(tmp_path, caplog, monkeypatch):
         run_with_server(tmp_path, scenario)
     messages = [r.getMessage() for r in caplog.records if r.name.startswith("milo")]
     assert messages and not any(pin in m for m in messages)
+
+
+def test_paired_brains_marks_a_brain_paired_the_old_way(tmp_path):
+    path = tmp_path / "robot" / "paired.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"brain-old": {"token": "00" * 32, "name": "desk", "priority": 0}}))
+    server = make_server(tmp_path)
+    server.store.add("brain-new", secrets.token_bytes(TOKEN_BYTES), name="laptop")
+
+    assert server.paired_brains() == [
+        {"id": "brain-new", "name": "laptop"},
+        {"id": "brain-old", "name": "desk", "needs_pairing": True},
+    ]

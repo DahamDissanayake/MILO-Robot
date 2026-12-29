@@ -74,11 +74,14 @@ class ConnectRobotsScreen(Screen):
                 state = "connected"
             elif self._connector.is_paired(record.robot_id):
                 state = "paired"
+            elif self._connector.needs_repairing(record.robot_id):
+                state = "pair again"
             elif record.pairing:
                 state = "pairing"
             else:
                 state = "unpaired"
-            await list_view.append(ListItem(Label(f"{record.name}  [{state}]")))
+            # markup=False: "[paired]" would otherwise be read as a style tag.
+            await list_view.append(ListItem(Label(f"{record.name}  [{state}]", markup=False)))
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         if not self._records or self._pending_target is not None:
@@ -110,6 +113,8 @@ class ConnectRobotsScreen(Screen):
 
     @staticmethod
     def _explain_failure(reason: str) -> str:
+        if "paired again" in reason or "update the " in reason:
+            return reason.removeprefix("handshake failed: ")  # already says what to do
         if "unpaired" in reason:
             return 'Robot isn\'t in pairing mode -- press "Enter Pairing Mode" on its dashboard first'
         if "cancelled" in reason:
