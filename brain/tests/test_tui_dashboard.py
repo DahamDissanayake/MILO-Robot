@@ -27,8 +27,10 @@ class _FakeConnector:
     def __init__(
         self, connected_robot=None, paired=(), last_connected=None,
         link_state="idle", link_target=None, last_error=None,
-        retry_at=None, consecutive_drops=0,
+        retry_at=None, consecutive_drops=0, notice=None, stale=(),
     ):
+        self.notice = notice
+        self._stale = list(stale)
         self.connected_robot = connected_robot
         self._paired = list(paired)
         self.last_connected = last_connected
@@ -40,6 +42,9 @@ class _FakeConnector:
 
     def paired_ids(self):
         return self._paired
+
+    def stale_names(self):
+        return self._stale
 
 
 class _HostApp(App):
@@ -410,3 +415,24 @@ def test_chat_panel_and_model_degrade_when_factory_is_none():
             assert "Model:" in model  # renders a "—" state without crashing
 
     asyncio.run(scenario())
+
+
+def connection_text(connector) -> str:
+    async def scenario():
+        app = _HostApp()
+        async with app.run_test() as pilot:
+            screen = app.query_one(DashboardScreen)
+            screen.refresh_from(connector, BrainConfig(brain_id="b"), TokenRateTracker())
+            await pilot.pause()
+            return str(screen.query_one(ConnectionPanel).content)
+
+    return asyncio.run(scenario())
+
+
+def test_connection_panel_shows_which_side_to_update():
+    text = connection_text(_FakeConnector(notice="milo runs protocol 4: update the brain"))
+    assert "update the brain" in text
+
+
+def test_connection_panel_says_a_robot_must_be_paired_again():
+    assert "Must be paired again: milo" in connection_text(_FakeConnector(stale=["milo"]))

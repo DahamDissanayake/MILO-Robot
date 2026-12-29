@@ -11,7 +11,78 @@ robot. For first-time setup from a blank Pi, see
 root. For the dashboard's own feature tour, see
 [`docs/WEB-DASHBOARD.md`](../../docs/WEB-DASHBOARD.md).
 
-## Pulling updates on the Pi
+## Updating with milo-update
+
+`milo-update` installs a version of Milo next to the one that is running,
+switches to it, checks that Milo came up, and goes back by itself if it did not.
+Run it on the Pi as `dama`, without `sudo`:
+
+```bash
+milo-update                  # install the latest release (newest vYYYY.MM.DD.N tag on main)
+milo-update --ref dev        # install a branch, for testing
+milo-update --status         # installed and previous versions, and the last result
+milo-update --test-rollback  # prove the undo works; Milo restarts twice
+```
+
+Each version has its own folder and Python environment under
+`/home/dama/milo/releases/`; `current` and `previous` are links to two of them,
+and older ones are removed. Preparing a version does not touch the running one.
+It takes several minutes on the Pi Zero 2W and needs 500 MB of free disk space.
+
+After the switch, the service must stay up for 30 seconds with `/login`
+answering (port 80 or 8080) and the brain port accepting connections, within
+3 minutes. Otherwise the previous version is started again. The reason is in
+`milo-update --status` and `~/.milo/update-status.json`. If power is lost
+before the check finishes, the service goes back to the previous version the
+next time it starts.
+
+Settings and pairings in `~/.milo` are left alone. Before switching, the memory
+is copied to `~/.milo/backups/pre-update-*.db` (the three newest are kept). Going
+back to the previous version does not restore that copy.
+
+### One-time setup
+
+The robot must already run from `~/.venvs/milo` (see below). Then:
+
+```bash
+cd ~/MILO-Robot && git pull
+sudo bash tools/robot/install.sh
+milo-update --status         # "Installed: legacy" is the venv used until now
+```
+
+The installer creates `~/milo`, installs `/usr/local/bin/milo-update`, allows
+`dama` to restart `milo-bridge` (and nothing else) without a password, and adds a
+systemd drop-in that starts the service from `~/milo/current`. It also adds
+`milo-update.path` and `milo-update.service`, which run the updater when the
+dashboard's **Update** button asks for it. It does not restart Milo, and running
+it again is safe. On a robot that was set up before the button existed, run it
+again, or the dashboard says the updater is not installed.
+
+Two things do not update themselves. Run `git pull` and the installer again to
+get a newer `milo-update`. The unit file is still the one linked from
+`~/MILO-Robot`, so a change to `milo-bridge.service` needs `git pull` there and
+`sudo systemctl daemon-reload`.
+
+### Going back to the old layout
+
+```bash
+sudo rm /etc/systemd/system/milo-bridge.service.d/milo-update.conf
+sudo systemctl daemon-reload
+sudo systemctl restart milo-bridge
+# optional: remove the updater and its versions
+sudo systemctl disable --now milo-update.path
+sudo rm /etc/systemd/system/milo-update.path /etc/systemd/system/milo-update.service
+sudo rm /usr/local/bin/milo-update /etc/sudoers.d/milo-update
+rm -rf ~/milo
+```
+
+The service then runs `~/MILO-Robot` with `~/.venvs/milo` again. Update that
+checkout by hand first (next section), as `milo-update` never changes it.
+
+## Pulling updates on the Pi by hand
+
+For a robot without `milo-update`. Once it is installed, the service no longer
+runs from this checkout, so these steps do not change what Milo runs.
 
 Because the bridge is installed editable (`pip install -e`), a plain
 `git pull` is enough for pure code changes — no reinstall needed. Reinstall
@@ -124,12 +195,12 @@ The graph rebuilds from scratch as Milo has new conversations.
 ```
 milo_bridge/
   main.py           composition root: builds drivers, gait engine, graph,
-                     sleep controller, boots to rest, starts the session
-                     manager and the web dashboard
+                     sleep controller, boots, starts the session manager and
+                     the web dashboard; sleeps until something takes control
   config.py         BridgeConfig, loaded from ~/.milo/config.json
   cli.py            robot CLI (manual pose/servo/graph commands, service stopped)
   poses.py          scripted poses ported from the Sesame firmware
-  sleep.py          idle/sleep controller, loud-sound perk-up
+  sleep.py          sleep/wake controller, loud-sound perk-up
   drivers/          servos, display, camera, audio, IMU — one file per sensor
   gait/             CPG trot fallback + ONNX-policy gait engine
   graph/            on-robot SQLite knowledge graph (store + wire API)

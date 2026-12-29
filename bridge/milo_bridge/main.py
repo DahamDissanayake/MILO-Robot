@@ -2,18 +2,16 @@
 
 Composition root: build drivers, gait engine, knowledge graph, and sleep
 controller, show a startup hardware checklist, play the boot tilt gesture
-(the same look_down/standby motion Q/E trigger by hand) to settle into
-stand with a hardware-status-aware idle face, then hand control to the
+(the same look_down/standby motion Q/E trigger by hand), settle asleep or
+awake, then hand control to the
 RobotServer (WS accept loop + mDNS advertising -> pairing/auth -> streams
 -> dispatch). The robot is the WebSocket server and advertiser; a brain
 discovers and dials in (see net/server.py, net/advertiser.py).
 
-The robot's default idle state is standing at standby with self-leveling
-engaged -- not asleep -- whether that's right after boot or after any
-later disconnect. This is driven entirely by ControlBroker.on_change (see
-_make_control_change_handler): standby whenever neither a brain nor a web
-client holds control, awake (a no-op if it was never actually asleep) the
-instant either one does.
+Milo sleeps (rest pose, sleepy face, limp servos) whenever neither a brain
+nor a web client holds control, right after boot or after any later
+disconnect, and wakes the instant either one does. ControlBroker.on_change is
+the trigger (see _make_control_change_handler).
 
 Every peripheral degrades gracefully — a missing camera, policy file, PCA9685,
 or OLED logs a warning and falls back to a null stand-in instead of killing
@@ -58,19 +56,46 @@ def _optional(factory, what: str) -> tuple[object | None, bool]:
 
 def _make_control_change_handler(sleep_controller):
     """ControlBroker.on_change callback: the single, unified trigger for
-    the robot's idle/standby vs controlled state. Fires whenever owner
-    actually changes ("none" <-> "brain"/"web") -- covers a brain
-    connecting/disconnecting and a web client taking/releasing/losing
-    control identically, since both update the same broker. No owner ->
-    stand at standby (self-leveling engaged, not asleep/limp); ensure_standby()/
-    ensure_awake() are each idempotent-guarded, so a handler running
-    concurrently with an in-flight one is harmless."""
+    sleeping and waking. Fires whenever owner actually changes ("none" <->
+    "brain"/"web") -- covers a brain connecting/disconnecting and a web client
+    taking/releasing/losing control identically, since both update the same
+    broker. Safe mode ("safe") lies Milo down like "none" does, and no brain
+    or browser can change the owner while it lasts, so nothing wakes him.
+    SleepController serializes overlapping requests."""
     def on_control_change(owner: str) -> None:
-        if owner == "none":
-            asyncio.ensure_future(sleep_controller.ensure_standby())
+        if owner in ("none", "safe"):
+            asyncio.ensure_future(sleep_controller.ensure_asleep())
         else:
             asyncio.ensure_future(sleep_controller.ensure_awake())
     return on_control_change
+
+
+async def _boot(runner, display, gait, broker, sleep_controller, hardware_status) -> asyncio.Task:
+    """Hardware checklist and boot gesture, then start the gait loop and settle
+    to the state the broker's owner implies. Returns the gait task."""
+    # A web client can take or drop control while this runs; hold sleep/wake
+    # back so it doesn't pose the robot in the middle of the gesture.
+    async with sleep_controller.hold_transitions():
+        await display.show_status(hardware_status)
+        # Boot gesture: drop any leftover pose state from a prior run, then the
+        # look_down tilt Q/E trigger by hand, immediately followed by the same
+        # stand recovery a released E does. look_down has end_stand=False (it's
+        # meant to hold), so the awaited "stand" does the real work of
+        # returning to stand.
+        runner.abort()
+        await runner.run("look_down")
+        await runner.run("stand")
+    gait_task = asyncio.create_task(gait.run())
+    if broker.owner in ("none", "safe"):
+        await sleep_controller.ensure_asleep()
+    else:
+        await sleep_controller.ensure_awake()
+        # Nothing to wake from, so set the hardware-status-aware face here --
+        # look_down skips start_idle(), and stop_idle() first covers an idle
+        # loop already running from an earlier boot path.
+        display.stop_idle()
+        display.start_idle(base_face="idle" if all(hardware_status.values()) else "confused")
+    return gait_task
 
 
 def _make_crash_exception_handler(crash_log: CrashLog):
@@ -137,7 +162,11 @@ async def main() -> None:
     asyncio.get_running_loop().set_exception_handler(_make_crash_exception_handler(crash_log))
 
     sleep_controller = SleepController(
-        runner, display, loud_rms_threshold=cfg.loud_rms_threshold, servos=motion_servos, gait=gait
+        runner, display, loud_rms_threshold=cfg.loud_rms_threshold, servos=motion_servos, gait=gait,
+        # Also True in safe mode, when the OLED shows the updating message.
+        # robot_server and broker are created below; this is only called once
+        # they exist.
+        pin_showing=lambda: broker.safe_mode or robot_server.pairing.current_pin is not None,
     )
 
     broker = ControlBroker(on_change=_make_control_change_handler(sleep_controller))
@@ -155,34 +184,13 @@ async def main() -> None:
         broker=broker, media_hub=hub, log_buffer=log_buffer, crash_log=crash_log,
         hardware_status=hardware_status, robot_server=robot_server,
         get_link_state=lambda: robot_server.link_state,
+        sleep=sleep_controller,
     )
     web_task = asyncio.create_task(start_web(web_deps)) if cfg.web_enabled else None
 
-    await display.show_status(hardware_status)
-    # Boot gesture: drop any leftover pose state from a prior run, then the
-    # look_down tilt Q/E trigger by hand, immediately followed by the same
-    # stand recovery a released E does -- previously this was a bespoke
-    # "wake_up" dip, which read as an unwanted extra pose jump (stand -> dip
-    # -> stand) rather than a single deliberate gesture. look_down has
-    # end_stand=False (it's meant to hold, not auto-recover), so the awaited
-    # "stand" pose below is doing the real work of returning to stand, not
-    # just confirming what already happened. Both awaits (not the
-    # fire-and-forget gait.standby(), which only sets a target and returns
-    # immediately) so the recovery actually completes before boot continues
-    # -- the robot's resting state is standing at standby, not limp, so
-    # there's no further "go to sleep" step after this.
-    runner.abort()
-    await runner.run("look_down")
-    await runner.run("stand")
-    # look_down doesn't call start_idle() itself (end_stand=False skips
-    # PoseRunner's own recovery tail), so set the hardware-status-aware face
-    # directly -- stop_idle() first is just defensive in case an idle loop is
-    # already running from an earlier boot path.
-    display.stop_idle()
-    display.start_idle(base_face="idle" if all(hardware_status.values()) else "confused")
+    gait_task = await _boot(runner, display, gait, broker, sleep_controller, hardware_status)
     log.info("boot sequence complete; waiting for a brain to connect")
 
-    gait_task = asyncio.create_task(gait.run())
     mcp_task = asyncio.create_task(
         _start_mcp(cfg, gait, runner, imu, broker, motion_servos, display, audio, robot_server)
     )

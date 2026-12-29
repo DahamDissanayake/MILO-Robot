@@ -10,6 +10,7 @@ from milo_bridge.crashlog import CrashLog
 from milo_bridge.drivers.imu import ImuState
 from milo_bridge.graph.api import GraphApi
 from milo_bridge.graph.store import GraphStore
+from milo_bridge.update import UpdaterHost
 from milo_bridge.webapp.auth import hash_password
 from milo_bridge.webapp.deps import WebDeps
 
@@ -203,6 +204,23 @@ class FakeImu:
         self.zeroed = True
 
 
+def make_updater_host(root: Path | None = None, installed: str = "legacy", tags=()) -> UpdaterHost:
+    """A robot with milo-update installed, in a temp folder, and no network."""
+    root = Path(root or tempfile.mkdtemp())
+    (root / "bin").mkdir(exist_ok=True)
+    for name in ("milo-update", "milo-update.path"):
+        (root / "bin" / name).write_text("")
+
+    async def fetch_tags():
+        return list(tags)
+
+    return UpdaterHost(
+        root=root / "milo", state_dir=root / "state", command=root / "bin" / "milo-update",
+        path_unit=root / "bin" / "milo-update.path", fetch_tags=fetch_tags,
+        installed=lambda: installed,
+    )
+
+
 def make_deps(**overrides) -> WebDeps:
     store = GraphStore(":memory:")
     deps = WebDeps(
@@ -225,6 +243,7 @@ def make_deps(**overrides) -> WebDeps:
         crash_log=CrashLog(Path(tempfile.mkdtemp()) / "crashes.log"),
         hardware_status={"servos": True, "display": True, "imu": True, "camera": True, "audio": True},
         get_link_state=lambda: "disconnected",
+        updater_host=make_updater_host(),
     )
     for k, v in overrides.items():
         setattr(deps, k, v)

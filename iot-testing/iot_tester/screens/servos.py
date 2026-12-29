@@ -9,7 +9,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Label, Static
 
 from milo_bridge.config import DEFAULT_DIR, BridgeConfig
-from milo_bridge.drivers.servos import SERVO_CHANNELS, ServoDriver
+from milo_bridge.drivers.servos import NUM_SERVOS, SERVO_CHANNELS, ServoDriver
 
 ANGLES = (0, 45, 90, 135, 180)
 
@@ -91,16 +91,29 @@ class ServoScreen(Screen):
     async def connect(self) -> None:
         panel = self.query_one("#panel-area", VerticalScroll)
         config_path = DEFAULT_DIR / "config.json"
-        config = BridgeConfig.load(config_path) if config_path.exists() else BridgeConfig()
+        try:
+            config = BridgeConfig.load(config_path) if config_path.exists() else BridgeConfig()
+            # Checked here so ServoDriver's own error isn't blamed on the board.
+            if len(config.servo_pulse_ranges) != NUM_SERVOS:
+                raise ValueError(
+                    f"servo_pulse_ranges needs {NUM_SERVOS} entries, "
+                    f"got {len(config.servo_pulse_ranges)}"
+                )
+        except Exception as exc:
+            await self._connect_failed(panel, f"Could not load {config_path}: {exc}")
+            return
         try:
             self._driver = ServoDriver.from_hardware(
-                trims=config.servo_trims, stagger_ms=config.servo_stagger_ms
+                pulse_ranges=config.servo_pulse_ranges, stagger_ms=config.servo_stagger_ms
             )
         except Exception as exc:
-            await panel.mount(Static(f"Could not open the PCA9685: {exc}"))
-            self.query_one("#connect-btn", Button).disabled = False
+            await self._connect_failed(panel, f"Could not open the PCA9685: {exc}")
             return
         await self._build_panel(panel)
+
+    async def _connect_failed(self, panel: VerticalScroll, message: str) -> None:
+        await panel.mount(Static(message, markup=False))
+        self.query_one("#connect-btn", Button).disabled = False
 
     async def _build_panel(self, panel: VerticalScroll) -> None:
         for name in SERVO_CHANNELS:

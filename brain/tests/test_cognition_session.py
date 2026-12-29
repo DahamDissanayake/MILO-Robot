@@ -1,6 +1,11 @@
 """End-to-end cognition session against fake pipelines and an in-memory socket."""
 
 import asyncio
+import contextlib
+import json
+import logging
+import re
+import threading
 
 import numpy as np
 import pytest
@@ -500,3 +505,335 @@ def test_run_spawns_the_warm_up_task():
         return spawned
 
     assert asyncio.run(main()) is True
+
+
+# -- speech queue -------------------------------------------------------------
+
+class NumberedAsr(FakeAsr):
+    """Names each segment after its loudness, and can hold the first one."""
+
+    def __init__(self, hold_first=False, fail_on=()):
+        super().__init__()
+        self.heard: list[int] = []
+        self.fail_on = set(fail_on)
+        self.release = threading.Event()
+        if not hold_first:
+            self.release.set()
+
+    def transcribe(self, mono):
+        number = round(int(mono.max()) / 2000)
+        self.heard.append(number)
+        if len(self.heard) == 1:
+            self.release.wait(5)
+        if number in self.fail_on:
+            raise RuntimeError("asr blew up")
+        return Transcript(text=f"segment {number}", confidence=0.9)
+
+
+class GatedLlm(FakeLlm):
+    """Holds every answer to an utterance until released."""
+
+    def __init__(self):
+        self.release = asyncio.Event()
+
+    async def chat(self, system, messages, tools=None):
+        if "segment" in str(messages):
+            await self.release.wait()
+        return await super().chat(system, messages, tools)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+class LongTts(FakeTts):
+    def synthesize(self, text):
+        return bytes(FS * 2 * 2)  # two seconds of 16 kHz mono s16le
+
+
+class Rig:
+    """A running session, plus a robot that answers its graph calls."""
+
+    def __init__(self, asr=None, llm=None, tts=None, clock=None, answer_graph=True, mcp=None,
+                 use_tools=False):
+        self.brain_sock, self.robot_sock = socket_pair()
+        self.graph = GraphClient(self.brain_sock)
+        self.asr = asr or NumberedAsr()
+        self.answer_graph = answer_graph
+        self.received: list = []
+        extra = {} if clock is None else {"clock": clock}
+        self.session = RobotCognitionSession(
+            self.brain_sock,
+            Peer(id="milo-1", name="milo"),
+            vad=VadSegmenter(is_speech=energy_detector, min_silence_ms=60, pre_roll_frames=2),
+            asr=self.asr,
+            vision=FakeVision(),
+            tts=tts or FakeTts(),
+            agent=CognitionAgent(llm or FakeLlm(), self.graph, mcp, use_tools=use_tools),
+            graph=self.graph,
+            mcp=mcp,
+            **extra,
+        )
+
+    async def _robot(self):
+        while True:
+            msg = await self.robot_sock.recv()
+            self.received.append(msg)
+            if msg.t == protocol.T_GRAPH and self.answer_graph:
+                op = msg.get("op")
+                reply = {"match": {"id": 1, "type": "person", "props": {"name": "Daham"}}} \
+                    if op == "match_face" else {"neighbors": [], "nodes": []}
+                await self.robot_sock.send(protocol.T_GRAPH_RESULT, id=msg.get("id"), **reply)
+
+    async def __aenter__(self):
+        self.robot_task = asyncio.create_task(self._robot())
+        self.run_task = asyncio.create_task(self.session.run())
+        return self
+
+    async def __aexit__(self, *exc):
+        self.asr.release.set()
+        for task in (self.run_task, self.robot_task):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, protocol.ProtocolError):
+                await task
+
+    async def say(self, number):
+        """One spoken segment, identifiable by its number."""
+        loud = np.full((FRAME, 2), number * 2000, dtype=np.int16).tobytes()
+        for frame in [loud] * 5 + [quiet_frame()] * 3:
+            await self.robot_sock.send(protocol.T_AUDIO, payload=frame, ts=0.0)
+        await asyncio.sleep(0.02)
+
+    def tts_count(self):
+        return sum(msg.t == protocol.T_TTS for msg in self.received)
+
+
+async def until(condition):
+    for _ in range(300):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition never became true")
+
+
+def test_segments_heard_while_transcribing_are_processed_in_order():
+    async def main():
+        async with Rig(asr=NumberedAsr(hold_first=True)) as rig:
+            for number in (1, 2, 3):
+                await rig.say(number)
+            rig.asr.release.set()
+            await until(lambda: len(rig.asr.heard) == 3)
+            return rig.asr.heard
+
+    assert asyncio.run(main()) == [1, 2, 3]
+
+
+def test_segments_heard_while_the_llm_is_answering_are_processed_in_order():
+    async def main():
+        llm = GatedLlm()
+        async with Rig(llm=llm) as rig:
+            for number in (1, 2, 3):
+                await rig.say(number)
+            assert rig.asr.heard == [1]
+            llm.release.set()
+            await until(lambda: len(rig.asr.heard) == 3)
+            return rig.asr.heard
+
+    assert asyncio.run(main()) == [1, 2, 3]
+
+
+def test_full_queue_drops_the_oldest_waiting_segment_and_logs_it(caplog):
+    async def main():
+        async with Rig(asr=NumberedAsr(hold_first=True)) as rig:
+            for number in (1, 2, 3, 4, 5):
+                await rig.say(number)
+            rig.asr.release.set()
+            await until(lambda: len(rig.asr.heard) == 4)
+            await asyncio.sleep(0.05)
+            return rig.asr.heard
+
+    with caplog.at_level(logging.WARNING, logger="milo_brain.session"):
+        heard = asyncio.run(main())
+    assert heard == [1, 3, 4, 5]
+    drops = [r for r in caplog.records if "dropping the oldest" in r.getMessage()]
+    assert len(drops) == 1
+
+
+def test_speech_captured_while_milo_speaks_is_not_queued():
+    async def main():
+        clock = Clock()
+        async with Rig(tts=LongTts(), clock=clock) as rig:
+            await rig.say(1)
+            await until(lambda: rig.tts_count() == 100)
+            clock.now += 1.0  # mid-playback, although every chunk is already sent
+            await rig.say(2)
+            clock.now += 1.6  # began inside the half second after playback
+            await rig.say(3)
+            clock.now += 1.0
+            await rig.say(4)
+            await until(lambda: len(rig.asr.heard) == 2)
+            return rig.asr.heard
+
+    assert asyncio.run(main()) == [1, 4]
+
+
+def test_speech_captured_before_milo_speaks_is_kept():
+    async def main():
+        clock = Clock()
+        llm = GatedLlm()
+        async with Rig(llm=llm, tts=LongTts(), clock=clock) as rig:
+            await rig.say(1)
+            clock.now += 1.0
+            await rig.say(2)  # captured before the reply to 1 starts
+            clock.now += 1.0
+            llm.release.set()
+            await until(lambda: len(rig.asr.heard) == 2)
+            return rig.asr.heard
+
+    assert asyncio.run(main()) == [1, 2]
+
+
+def test_back_to_back_replies_extend_the_speaking_period():
+    async def main():
+        clock = Clock()
+        llm = GatedLlm()
+        async with Rig(llm=llm, tts=LongTts(), clock=clock) as rig:
+            await rig.say(1)
+            clock.now += 1.0
+            await rig.say(2)
+            clock.now += 1.0
+            llm.release.set()  # two 2 s replies are sent at once: 4 s of playback
+            await until(lambda: rig.tts_count() == 200)
+            clock.now += 3.0
+            await rig.say(3)
+            clock.now += 2.0
+            await rig.say(4)
+            await until(lambda: len(rig.asr.heard) == 3)
+            return rig.asr.heard
+
+    assert asyncio.run(main()) == [1, 2, 4]
+
+
+def test_audio_video_and_graph_keep_flowing_during_a_segment():
+    async def main():
+        async with Rig(asr=NumberedAsr(hold_first=True)) as rig:
+            await rig.say(1)
+            await rig.robot_sock.send(protocol.T_VIDEO, payload=b"jpeg", ts=0.0)
+            await until(lambda: rig.session._current_person is not None)  # graph round trip
+            await rig.say(2)  # audio still segmented and queued
+            still_held = rig.asr.heard == [1]
+            rig.asr.release.set()
+            await until(lambda: rig.asr.heard == [1, 2])
+            return still_held
+
+    assert asyncio.run(main()) is True
+
+
+def test_an_error_in_one_segment_does_not_stop_the_next():
+    async def main():
+        async with Rig(asr=NumberedAsr(hold_first=True, fail_on={1})) as rig:
+            await rig.say(1)
+            await rig.say(2)
+            rig.asr.release.set()
+            await until(lambda: rig.tts_count() > 0)
+            return rig.asr.heard
+
+    assert asyncio.run(main()) == [1, 2]
+
+
+class _HungLlm(FakeLlm):
+    async def chat(self, system, messages, tools=None):
+        await asyncio.Event().wait()  # warm-up and replies never finish
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "disconnected"])
+def test_nothing_keeps_running_after_the_session_ends(ending):
+    async def main():
+        rig = Rig(llm=_HungLlm(), answer_graph=False)
+        async with rig:
+            await rig.say(1)  # worker stuck on a graph call or the LLM
+            await rig.say(2)  # waiting
+            await rig.robot_sock.send(protocol.T_VIDEO, payload=b"jpeg", ts=0.0)
+            await asyncio.sleep(0.05)  # video task stuck on match_face
+            if ending == "cancelled":
+                rig.run_task.cancel()
+            else:
+                await rig.brain_sock._ws.outbox.put(b"stray")  # recv() raises
+            with contextlib.suppress(asyncio.CancelledError, protocol.ProtocolError):
+                await asyncio.wait_for(asyncio.shield(rig.run_task), 2)
+            assert rig.run_task.done()
+            left = asyncio.all_tasks() - {asyncio.current_task(), rig.robot_task}
+            heard = list(rig.asr.heard)
+        return left, heard
+
+    left, heard = asyncio.run(main())
+    assert left == set()
+    assert heard == [1]
+
+
+def test_session_ends_even_if_segment_handling_swallows_the_cancel():
+    async def main():
+        rig = Rig()
+
+        async def stubborn(segment):
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+
+        rig.session._handle_segment = stubborn
+        async with rig:
+            await rig.say(1)
+            rig.run_task.cancel()
+            done, _ = await asyncio.wait({rig.run_task}, timeout=2)
+            assert done
+
+    asyncio.run(main())
+
+
+class SpeakingMcp(FakeMcp):
+    """A bridge that lists `speak`, which plays audio on the robot itself."""
+
+    async def list_tools(self):
+        return [{"type": "function", "function": {"name": name, "parameters": {}}}
+                for name in ("set_face", "speak")]
+
+
+class SpeakCallingLlm(FakeLlm):
+    """Calls `speak` on an utterance whether or not it was offered."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+        self.offered: list[str] = []
+        self.tool_results: list[str] = []
+
+    async def chat(self, system, messages, tools=None):
+        if "segment" not in str(messages):
+            return await super().chat(system, messages, tools)  # warm-up
+        self.prompts.append(system)
+        self.offered += [tool["function"]["name"] for tool in tools or []]
+        if messages[-1]["role"] != "tool":
+            call = {"function": {"name": "speak", "arguments": {"text": "Ooh, hello!"}}}
+            return {"role": "assistant", "content": "", "tool_calls": [call]}
+        self.tool_results.append(messages[-1]["content"])
+        return await super().chat(system, messages, tools)
+
+
+def test_a_conversation_turn_cannot_speak_outside_the_reply():
+    """Audio played by the `speak` tool would have no speaking period, so Milo
+    would hear it and answer himself."""
+
+    async def main():
+        llm, mcp = SpeakCallingLlm(), SpeakingMcp()
+        async with Rig(llm=llm, mcp=mcp, use_tools=True) as rig:
+            await rig.say(1)
+            await until(lambda: rig.tts_count() > 0)  # the normal reply still plays
+        return llm, [name for name, _ in mcp.calls]
+
+    llm, called = asyncio.run(main())
+    assert set(llm.offered) == {"set_face"}
+    assert not re.search(r"\bspeak\b", llm.prompts[0])
+    assert "speak" not in called
+    assert json.loads(llm.tool_results[0])["ok"] is False

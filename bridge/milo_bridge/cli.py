@@ -109,6 +109,8 @@ def main(argv: list[str] | None = None) -> None:
         store = PairedStore(cfg.paired_path)
         for peer_id in store.peer_ids():
             print(peer_id)
+        for peer_id in store.stale_ids():
+            print(f"{peer_id} (must be paired again)")
     elif args.command == "mcp-pair":
         _cmd_mcp_pair(cfg, args.name)
     elif args.command == "characterize":

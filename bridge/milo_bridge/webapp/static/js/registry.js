@@ -10,9 +10,10 @@ import servos from "./panels/servos.js";
 import log from "./panels/log.js";
 import crashlog from "./panels/crashlog.js";
 import power from "./panels/power.js";
+import update from "./panels/update.js";
 
 export const registry = {
-  cockpitMove: [move, brain],
+  cockpitMove: [move, brain, update],
   cockpitCamera: [camera, poses],
   cockpitSide: [comm, sensors],
   bridgeLog: [log, crashlog],

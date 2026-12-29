@@ -14,7 +14,7 @@ from milo_bridge.drivers.display import AnimMode, FaceDisplay
 
 ASSETS_DIR = Path(__file__).resolve().parents[3] / "bridge" / "assets" / "faces"
 
-EMOTES = ("idle", "happy", "angry", "sad", "excited", "sleepy", "wave", "dance")
+EMOTES = ("idle", "happy", "angry", "sad", "excited", "sleepy", "surprised", "love")
 
 
 class DisplayScreen(Screen):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from textual.app import App
 from textual.widgets import ListView
 
@@ -20,7 +21,8 @@ class FakeDiscovery:
 
 
 class FakeConnector:
-    def __init__(self, records=(), connected_robot=None, paired=()):
+    def __init__(self, records=(), connected_robot=None, paired=(), stale=()):
+        self._stale = set(stale)
         self.discovery = FakeDiscovery(list(records))
         self.connected_robot = connected_robot
         self._paired = set(paired)
@@ -35,6 +37,9 @@ class FakeConnector:
 
     def is_paired(self, robot_id):
         return robot_id in self._paired
+
+    def needs_repairing(self, robot_id):
+        return robot_id in self._stale
 
     def request_manual_connect(self, robot_id):
         self.manual_connect_requests.append(robot_id)
@@ -327,3 +332,24 @@ def test_refresh_key_re_reads_the_discovery_snapshot():
 
     labels = asyncio.run(scenario())
     assert len(labels) == 1 and "milo" in labels[0]
+
+
+def test_a_robot_paired_the_old_way_is_marked_in_the_list():
+    connector = FakeConnector(records=[rec("milo-1", "milo")], stale=["milo-1"])
+
+    async def scenario():
+        app = _HostApp(connector)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            label = app.screen.query_one("#device-list").query_one("Label")
+            assert str(label.render()) == "milo  [pair again]"  # what the user sees
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("reason", [
+    "milo must be paired again: turn on pairing mode on the robot's dashboard, then connect",
+    "milo runs protocol 4 and this brain runs 3: update the brain",
+])
+def test_failures_the_user_must_act_on_are_shown_as_they_are(reason):
+    assert ConnectRobotsScreen._explain_failure(f"handshake failed: {reason}") == reason

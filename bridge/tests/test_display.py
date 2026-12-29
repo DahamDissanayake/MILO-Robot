@@ -243,3 +243,20 @@ def test_show_swallows_a_device_error_and_no_ops_after(assets: Path):
         assert device.calls == 1  # still just 1, no new call
 
     asyncio.run(run())
+
+
+def test_show_message_draws_text_and_stops_the_idle_loop(tmp_path):
+    shown = []
+
+    class Device:
+        def display(self, image):
+            shown.append(image)
+
+    async def run():
+        display = FaceDisplay(Device(), tmp_path)
+        display.current_face = "idle"
+        await display.show_message("UPDATING", "do not power off")
+        assert display.current_face is None
+
+    asyncio.run(run())
+    assert shown[-1].getbbox() is not None

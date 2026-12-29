@@ -285,7 +285,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now milo-bridge
 journalctl -u milo-bridge -f
 ```
 
-- [ ] If the stand pose looks crooked, calibrate per-servo trims in `~/.milo/config.json` (`servo_trims`, degrees, channel order) and iterate on `pose stand` until square.
+- [ ] If the stand pose looks crooked, calibrate `servo_pulse_ranges` in `~/.milo/config.json` and iterate on `pose stand` until square. The list is in servo order, not channel order. Restart `milo-bridge` after a change, and never push a servo against its end stop. See [SOFTWARE-SETUP.md section 3.5](SOFTWARE-SETUP.md#35-calibrate-servo-pulse-ranges).
 
 **Exit criterion:** power-cycle the robot; it boots headless to the rest pose with the idle blinking face; `pose wave` waves; stand is square.
 

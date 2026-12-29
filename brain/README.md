@@ -39,6 +39,7 @@ architecture), see the [top-level README](../README.md) and
 - [Install — native Windows](#install--native-windows)
 - [Configuration](#configuration)
 - [Running it](#running-it)
+- [Updating](#updating)
 - [Pairing with the robot](#pairing-with-the-robot)
 - [How it works internally](#how-it-works-internally)
 - [Development / running the tests](#development--running-the-tests)
@@ -55,7 +56,7 @@ architecture), see the [top-level README](../README.md) and
    chosen from the TUI's **Connect Robots** tab.
 2. **Authenticates/pairs** with the robot it connects to (PIN-based first
    contact — triggered by the robot's "Enter Pairing Mode" — then a stored
-   HKDF trust token for every session after).
+   trust token for every session after).
 3. **Runs the cognition pipeline** per connected robot:
    - `pipelines/vad.py` — voice activity detection, segments the incoming
      mic stream into utterances
@@ -66,7 +67,7 @@ architecture), see the [top-level README](../README.md) and
      stereo mic pair
    - `llm/agent.py` — the `CognitionAgent`: builds context from the robot's
      graph, talks to Ollama, runs a bounded **tool-calling loop** so the LLM
-     can actually move the robot, change its face, or speak on demand
+     can actually move the robot or change its face
    - `pipelines/tts.py` — Piper text-to-speech, chunked back to the robot
      over the wire
 4. **Calls the robot's own MCP server** (`mcp_client.py`) to execute
@@ -292,6 +293,41 @@ once -- the first to connect gets motion/tool rights ("active"), the rest
 just observe until the robot's webapp switches control to a different one
 (Brain card, "Make Active").
 
+## Updating
+
+Close the brain app, activate the venv the brain is installed in, then run:
+
+```bash
+python -m milo_brain.update
+```
+
+It checks out the newest release (the highest `vYYYY.MM.DD.N` tag on
+`origin/main`) and runs `pip install -e` for `common` and `brain` with the
+same Python, adding the `full` extra when `faster-whisper` is already
+installed. Some releases need the robot updated too.
+
+It stops before changing anything, and says why, if:
+
+- the repo has changed or new files (files git ignores do not count)
+- any local branch has commits that have not been pushed
+- a branch other than `main` is checked out, or a detached commit that is not a
+  release
+- a merge, rebase, cherry-pick, revert or bisect is in progress
+- on Windows, the brain app is still running (its files cannot be replaced)
+
+If installing fails, it checks out the version you had before, reinstalls that
+and tells you what to do next. It never runs `git reset --hard`, `git clean` or
+`git stash`, and never touches `~/.milo-brain`, so your config, pairings and
+voices stay as they are.
+
+After an update the repo is on the release itself (a "detached HEAD"), and your
+local `main` is not moved. To work on the code, run `git switch main` and
+`git pull` first. A checkout that is already newer than the latest release is
+left on its code, and only its libraries are installed.
+
+A copy of the repo from before this command existed needs one manual update
+first: `git pull`, then the install commands above.
+
 ## Pairing with the robot
 
 1. Make sure `milo-bridge` is running on the robot (see the
@@ -312,6 +348,10 @@ just observe until the robot's webapp switches control to a different one
    again for this robot/brain pair; every future connection
    re-authenticates automatically via HMAC challenge-response, with the
    brain reconnecting on its own.
+
+A brain paired with a release that derived the token from the PIN alone has
+to be paired once more: the dashboard and Connect Robots say so. If the robot
+and brain run different protocol versions, the brain says which one to update.
 
 Once paired, the robot's `T_HELLO` handshake also advertises its own MCP
 server address (`mcp_port`); the brain resolves this into a full `mcp_url`
@@ -339,7 +379,7 @@ client against the robot — see below.
                                                 ▼                 │
                                     mcp_client.py (MiloMcpClient) │
                                     calls run_pose/walk/set_face/ │
-                                    speak/get_imu_state/... on    │
+                                    get_imu_state/... on          │
                                     the robot's own MCP server    │
                                                                   │
                           reply text ──► tts.py (PiperTts) ──────┘
@@ -363,8 +403,9 @@ client against the robot — see below.
   cognition loop: builds context from the robot's knowledge graph, sends it
   to Ollama with the robot's MCP tool schemas attached, and runs a bounded
   (`MAX_TOOL_ROUNDS`) loop letting the model call tools (move, change face,
-  speak unprompted, check IMU/status) before producing its final spoken
-  reply. Also owns the unknown-person naming flow (asks for a name, writes a
+  check IMU/status) before producing its final spoken reply. The bridge's
+  `speak` tool is withheld (`WITHHELD_TOOLS`), so Milo only talks through
+  that reply. Also owns the unknown-person naming flow (asks for a name, writes a
   new graph node, waves and looks excited via direct MCP calls).
 - **`mcp_client.py`** — `MiloMcpClient`, a thin wrapper over the official
   `mcp` Python SDK's Streamable HTTP client, scoped to one robot's MCP

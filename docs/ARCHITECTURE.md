@@ -23,7 +23,7 @@ Milo upgrades the [Sesame quadruped robot](https://github.com/dorianborian/sesam
 | Intelligence | Remote HTTP commands | Detachable **Milo Brain** desktop app on any LAN GPU machine |
 | Face display | SSD1306 OLED, 37 bitmap faces | Same display + same face art, driven from Python |
 
-**Design principle — *Body + Memory on the robot, Compute on the brains*.** The Pi runs `milo-bridge` (drivers, gait inference, knowledge graph, WebSocket server + mDNS advertising, sleep mode). Milo itself advertises on the LAN and accepts connections; a brain machine discovers it and dials in. Pairing (once per brain, triggered from the robot's web dashboard) shows a PIN on Milo's OLED that's typed into the brain app; after that, streaming and reconnection are automatic. Milo's identity (who it knows, what it remembers) always lives on the Pi — brains are stateless, interchangeable compute. No brain connected → Milo stands by, self-leveling, waiting (see §3.4).
+**Design principle — *Body + Memory on the robot, Compute on the brains*.** The Pi runs `milo-bridge` (drivers, gait inference, knowledge graph, WebSocket server + mDNS advertising, sleep mode). Milo itself advertises on the LAN and accepts connections; a brain machine discovers it and dials in. Pairing (once per brain, triggered from the robot's web dashboard) shows a PIN on Milo's OLED that's typed into the brain app; after that, streaming and reconnection are automatic. Milo's identity (who it knows, what it remembers) always lives on the Pi — brains are stateless, interchangeable compute. No brain connected and no browser in control → Milo sleeps (see §3.4).
 
 ---
 
@@ -46,7 +46,7 @@ MILO-Robot/
 │   ├── pyproject.toml             # package: milo-common
 │   ├── milo_common/
 │   │   ├── protocol.py            # WebSocket message framing (JSON + binary), msg types
-│   │   └── auth.py                # PIN pairing, HKDF token derivation, HMAC handshake
+│   │   └── auth.py                # SPAKE2 PIN pairing, paired store, HMAC auth
 │   └── tests/
 │
 ├── bridge/                        # ═══ RASPBERRY PI SERVICE (milo-bridge) ═══
@@ -178,14 +178,24 @@ The robot is the WebSocket server and mDNS advertiser; a brain discovers it and 
 1. User clicks **Enter Pairing Mode** on the robot's web dashboard (Brain card) → the robot generates a 4-digit PIN, renders it on the OLED, and flips its mDNS `pairing` TXT flag on.
 2. In the brain app's **Connect Robots** tab, the user refreshes, sees the robot listed as pairing-available, and selects it.
 3. The brain dials in; the robot's handshake reactively requests the PIN, which pops a modal in the brain's TUI — the user types the code shown on the robot's face.
-4. Both sides derive `token = HKDF(PIN, salt=robot_id‖brain_id)` and persist it (`~/.milo/paired.json` on the Pi, `~/.milo-brain/paired.json` on the brain); the robot closes pairing mode automatically.
-5. Every later session opens with an HMAC challenge–response over that token (fresh nonce per session; replays refused) — no PIN prompt, no manual step. Failure → disconnect. Unpaired machines never get past this.
+4. Both sides run **SPAKE2** with the PIN as the password (robot = side A, brain = side B, bound to both ids). The exchange gives a strong shared key: a recording of it cannot be used to test PIN guesses, and someone taking part gets one guess per attempt.
+   - `pair_begin {pake}` (robot) → `pair_pin {pake, confirm}` (brain) → `auth_ok {confirm}` (robot). `confirm` is an HMAC over the transcript, with a separate label for each side.
+   - The robot checks the brain's proof before it sends its own or saves anything; the brain saves only after checking the robot's. A wrong or malformed proof counts towards the 3-guess limit and stores nothing.
+5. Each side saves `token = HKDF(key, salt=robot_id‖brain_id, info="milo-pairing-v2")` with a scheme marker (`~/.milo/paired.json` on the Pi, `~/.milo-brain/paired.json` on the brain); the robot closes pairing mode automatically.
+6. Every later session opens with an HMAC challenge–response over that token (fresh nonce per session; replays refused) — no PIN prompt, no manual step. Failure → disconnect. Unpaired machines never get past this. The same token is the bearer token for the robot's MCP server.
 
-### 3.4 Robot discovery, failover, standby
+**Upgrading.** Tokens made before SPAKE2 came from the PIN alone, so entries without the scheme marker are refused: both sides say the brain must be paired again, and a human MCP client needs a new token (`python -m milo_bridge.cli mcp-pair --name <name>`).
+
+**Versions.** `hello` carries `proto` (currently 3). On a mismatch the connection is refused and the brain shows which side needs updating.
+
+### 3.4 Robot discovery, failover, sleep
 
 - The robot advertises mDNS `_milo-robot._tcp.local.` with TXT records `id`, `name`, `busy` (0/1), `pairing` (0/1) — **always on** from boot, independent of pairing mode, so an already-paired brain can reconnect automatically without anyone touching the dashboard again.
 - Each brain's `net/discovery.py` browses continuously; `net/connector.py` filters to a *paired, not-busy* robot, ranks by priority, connects, and retries on drop (~10 s). The robot only accepts one connected brain at a time; a second one is refused until the first disconnects — so two paired brains failing over to the same robot is safe (whichever reconnects first wins, the other keeps retrying).
-- The robot's idle/standby state is driven by `ControlBroker.on_change` (`main.py`'s `_make_control_change_handler`), not brain state alone: whenever **no brain is connected and no web dashboard client holds control**, the robot stands at standby with self-leveling engaged — not asleep or limp. A brain connecting, or a web client taking control, is what actually moves it (stand pose, excited face, streams resume); either one is enough, and losing both returns it to standing by.
+- Sleep and wake are driven by `ControlBroker.on_change` (`main.py`'s `_make_control_change_handler`), not brain state alone. When **no brain is connected and no web dashboard client holds control**, the robot sleeps: it stops any walk or pose, goes to the rest pose, shows the sleepy face and lets the servos go limp. A brain connecting, or a web client taking control, wakes it to the stand pose (excited face); either one is enough. A browser that only watches does not wake it.
+- After boot the robot settles by the same rule, so it lies down unless something took control during the boot sequence.
+- `sleep.py` runs one transition at a time and re-checks what was last asked for after each step, so a controller that connects while Milo is lying down leaves it awake with servos engaged, and one that leaves while it is getting up leaves it asleep.
+- While pairing mode is on, sleep and wake leave the OLED alone so the PIN stays readable.
 
 ### 3.5 Cognition loop (runs on the brain)
 

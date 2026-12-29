@@ -1,6 +1,7 @@
+import secrets
 from pathlib import Path
 
-from milo_common.auth import PairedStore, derive_token
+from milo_common.auth import TOKEN_BYTES, PairedStore
 
 from milo_brain.net.discovery import RobotRecord, record_from_properties, select_robot
 
@@ -15,7 +16,7 @@ def rec(robot_id, *, busy=False, pairing=False, name=None):
 def store_with(tmp_path: Path, *pairs: tuple[str, int]) -> PairedStore:
     store = PairedStore(tmp_path / "paired.json")
     for peer_id, priority in pairs:
-        store.add(peer_id, derive_token("123456", "b", peer_id), priority=priority)
+        store.add(peer_id, secrets.token_bytes(TOKEN_BYTES), priority=priority)
     return store
 
 

@@ -3,10 +3,29 @@ import json
 
 import aiohttp
 
+from milo_bridge.net.pairing import PairingController
 from milo_bridge.webapp.control import ControlBroker
 from milo_bridge.webapp.media_hub import MediaHub
 from .client_helpers import authed_client
 from .fakes import FakeAudio, FakePeer, FakeRobotServer, make_deps
+
+
+class _PinDisplay:
+    async def show_pin(self, pin):
+        pass
+
+    def stop_idle(self):
+        pass
+
+    def start_idle(self):
+        pass
+
+
+class _Updatable:
+    pairing = False
+
+    def update(self, *, pairing):
+        self.pairing = pairing
 
 
 async def _ws(deps):
@@ -325,6 +344,22 @@ async def test_exit_pairing_mode_broadcasts_off():
         await client.close()
 
 
+async def test_pairing_ending_on_its_own_is_broadcast_as_off():
+    rs = FakeRobotServer()
+    rs.advertiser = _Updatable()
+    rs.pairing = PairingController(rs.advertiser, _PinDisplay())
+    deps = make_deps(broker=ControlBroker(), robot_server=rs)
+    client, ws = await _ws(deps)
+    try:
+        await _recv_json_until(ws, "hello")
+        await rs.pairing.enter_pairing_mode()
+        assert await _recv_json_until(ws, "pairing") == {"t": "pairing", "on": True}
+        await rs.pairing.exit_pairing_mode()  # no button press involved
+        assert await _recv_json_until(ws, "pairing") == {"t": "pairing", "on": False}
+    finally:
+        await client.close()
+
+
 async def test_enter_pairing_mode_denied_without_control():
     deps = make_deps(broker=ControlBroker(), robot_server=FakeRobotServer())
     client, ws = await _ws(deps)
@@ -461,5 +496,31 @@ async def test_camera_resolution_errors_when_camera_unavailable():
         data = await _recv_json_until(ws, "err")
         assert data["for"] == "camera_resolution"
         assert data["error"] == "camera unavailable"
+    finally:
+        await client.close()
+
+
+async def test_take_control_is_refused_with_the_reason_in_safe_mode():
+    deps = make_deps(broker=ControlBroker())
+    client, ws = await _ws(deps)
+    try:
+        deps.broker.enter_safe_mode()
+        await ws.send_json({"t": "control", "take": True})
+        data = await _recv_json_until(ws, "err")
+        assert data["error"] == "safe-mode-updating"
+        await ws.send_json({"t": "stop"})
+        await _recv_json_until(ws, "ack")
+    finally:
+        await client.close()
+
+
+async def test_speak_is_refused_with_the_reason_in_safe_mode():
+    deps = make_deps(broker=ControlBroker())
+    client = await authed_client(deps)
+    try:
+        deps.broker.enter_safe_mode()
+        resp = await client.post("/api/speak", json={"client": "c1", "text": "hi"})
+        assert await resp.json() == {"error": "safe-mode-updating"}
+        assert deps.audio.played == []
     finally:
         await client.close()

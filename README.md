@@ -16,7 +16,7 @@ intelligence (LLM, speech, vision) from any GPU machine on your LAN running the
 
 > **Body + Memory on the robot, Compute on the brains.** Milo's identity — who it
 > knows, what it has seen — lives only on the Pi. Brains are stateless, paired,
-> interchangeable. No brain around? Milo goes to sleep.
+> interchangeable. No brain connected and nobody driving from the browser? Milo goes to sleep.
 
 ---
 
@@ -51,7 +51,7 @@ remote-controlled robot without the AI stack, go build a Sesame — it's excelle
 | Voice | None | **MAX98357A I2S amp + speaker**, Piper TTS, conversational LLM (Ollama) |
 | Memory | None | **On-robot SQLite knowledge graph** — people, face embeddings, events, facts; survives power cycles and brain swaps |
 | Intelligence | HTTP commands from your phone | **Milo Brain** desktop app — mDNS-discovered, PIN-paired, hot-failover between machines |
-| Security | Open HTTP server | **HKDF pairing tokens + HMAC challenge–response** on every session |
+| Security | Open HTTP server | **SPAKE2 PIN pairing + HMAC challenge–response** on every session |
 | Power | USB-C / small Li-ion | 2S 18650 pack, BMS, dual 5V bucks (2A logic / 5A servo), >3 h target runtime |
 | Face display | SSD1306, C++ engine | Same display and same face art, rendered by `luma.oled` with the same idle-blink personality |
 
@@ -61,7 +61,7 @@ remote-controlled robot without the AI stack, go build a Sesame — it's excelle
         ┌── MILO (Pi Zero 2W) ──────────────┐        ┌── any GPU machine on the LAN ──┐
 camera ─►                                    │  WiFi  │                                │
 mics ───►  milo-bridge: drivers · gait NN   ◄─────────►  Milo Brain app: Whisper ASR   │
-servos ◄─  · knowledge graph · standby      │   WS    │  · InsightFace · Ollama LLM    │
+servos ◄─  · knowledge graph · sleep        │   WS    │  · InsightFace · Ollama LLM    │
 OLED ◄──   · mDNS advertise · PIN pairing   │        │  · Piper TTS · Textual TUI     │
 speaker ◄─ (robot is the WS server)         │        │  (brain discovers + dials in)  │
         └────────────────────────────────────┘        └────────────────────────────────┘

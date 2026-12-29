@@ -1,5 +1,8 @@
 import json
+import sys
+from types import SimpleNamespace
 
+import pytest
 from milo_bridge.drivers.servos import SERVO_CHANNELS, ServoDriver
 
 from iot_tester.app import IotTesterApp
@@ -57,39 +60,82 @@ async def test_connect_button_shows_friendly_error_without_hardware() -> None:
         assert any("Could not open the PCA9685" in t for t in texts)
 
 
-async def test_connect_forwards_calibrated_trims_and_stagger_to_driver(
-    monkeypatch, tmp_path
-) -> None:
-    """connect() must read the operator's calibrated trims/stagger from
-    ~/.milo/config.json and hand them to ServoDriver.from_hardware() --
-    previously it always opened the driver with zero trims, silently
-    ignoring any per-servo calibration already done for the real robot."""
-    config_dir = tmp_path / "milo_home"
-    config_dir.mkdir()
-    (config_dir / "config.json").write_text(
-        json.dumps({"servo_trims": [5, -3, 0, 0, 0, 0, 0, 0], "servo_stagger_ms": 30})
+def _fake_pca9685_hardware(monkeypatch) -> _FakePca:
+    """Stand in for the I2C stack and the PCA9685 board only, so the screen
+    calls the real ServoDriver.from_hardware() and a renamed argument fails."""
+    pca = _FakePca()
+    monkeypatch.setitem(sys.modules, "board", SimpleNamespace(SCL=None, SDA=None))
+    monkeypatch.setitem(sys.modules, "busio", SimpleNamespace(I2C=lambda scl, sda: None))
+    monkeypatch.setitem(
+        sys.modules,
+        "adafruit_pca9685",
+        SimpleNamespace(PCA9685=lambda i2c, address: pca),
     )
+    return pca
+
+
+async def _connect(config_dir, monkeypatch) -> tuple[ServoScreen, list[str]]:
+    """Click Connect with ~/.milo redirected to config_dir."""
     monkeypatch.setattr(servos_module, "DEFAULT_DIR", config_dir)
-
-    captured: dict = {}
-
-    def fake_from_hardware(cls, trims=(0,) * 8, stagger_ms=20):
-        captured["trims"] = list(trims)
-        captured["stagger_ms"] = stagger_ms
-        return ServoDriver(_FakePca(), trims=trims, stagger_ms=stagger_ms)
-
-    monkeypatch.setattr(ServoDriver, "from_hardware", classmethod(fake_from_hardware))
-
     app = IotTesterApp()
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.push_screen(ServoScreen())
+        screen = ServoScreen()
+        app.push_screen(screen)
         await pilot.pause()
         await pilot.click("#connect-btn")
         await pilot.pause()
+        texts = [str(s.render()) for s in screen.query("#panel-area Static")]
+    return screen, texts
 
-    assert captured["trims"] == [5, -3, 0, 0, 0, 0, 0, 0]
-    assert captured["stagger_ms"] == 30
+
+async def test_connect_forwards_calibrated_pulse_ranges_and_stagger_to_driver(
+    monkeypatch, tmp_path
+) -> None:
+    """connect() must hand the operator's calibration from
+    ~/.milo/config.json to the servo driver."""
+    ranges = [[500, 2500]] * 8
+    ranges[1] = [600, 2400]
+    ranges[6] = [550, 2350]
+    (tmp_path / "config.json").write_text(
+        json.dumps({"servo_pulse_ranges": ranges, "servo_stagger_ms": 30})
+    )
+    _fake_pca9685_hardware(monkeypatch)
+
+    screen, _ = await _connect(tmp_path, monkeypatch)
+
+    assert screen._driver is not None
+    assert screen._driver.pulse_ranges == [tuple(r) for r in ranges]
+    assert screen._driver.stagger_ms == 30
+
+
+async def test_connect_uses_defaults_without_a_config_file(monkeypatch, tmp_path) -> None:
+    _fake_pca9685_hardware(monkeypatch)
+
+    screen, _ = await _connect(tmp_path, monkeypatch)
+
+    assert screen._driver is not None
+    assert screen._driver.pulse_ranges == [(500, 2500)] * 8
+    assert screen._driver.stagger_ms == 20
+    assert not (tmp_path / "config.json").exists()
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", json.dumps({"servo_pulse_ranges": [[500, 2500]] * 7})],
+    ids=["unreadable-file", "wrong-number-of-ranges"],
+)
+async def test_connect_reports_a_bad_config_as_a_config_error(
+    monkeypatch, tmp_path, content
+) -> None:
+    (tmp_path / "config.json").write_text(content)
+    _fake_pca9685_hardware(monkeypatch)
+
+    screen, texts = await _connect(tmp_path, monkeypatch)
+
+    assert screen._driver is None
+    assert any("config.json" in t for t in texts)
+    assert not any("PCA9685" in t for t in texts)
 
 
 async def test_center_all_sets_every_servo_to_assembly_angle() -> None:

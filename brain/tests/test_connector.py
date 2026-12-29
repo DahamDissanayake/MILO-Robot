@@ -1,6 +1,8 @@
 import asyncio
+import json
+import secrets
 
-from milo_common.auth import PairedStore, derive_token
+from milo_common.auth import TOKEN_BYTES, PairedStore
 from milo_common.handshake import robot_handshake
 from milo_common.protocol import MiloSocket
 from milo_common.testing import FakeWebSocket
@@ -110,7 +112,7 @@ def test_tick_waits_when_nothing_discovered(tmp_path):
 def test_tick_connects_to_a_selected_robot_and_runs_the_session_handler(tmp_path):
     async def main():
         cfg = BrainConfig(brain_id="brain-1", name="d", tier="large", data_dir=str(tmp_path))
-        token = derive_token("123456", "milo-1", "brain-1")
+        token = secrets.token_bytes(TOKEN_BYTES)
         PairedStore(cfg.paired_path).add("milo-1", token)
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
         robot_store.add("brain-1", token)
@@ -183,7 +185,7 @@ def test_consecutive_drops_counts_up_on_repeated_connect_failures(tmp_path):
 def test_consecutive_drops_resets_after_a_successful_connect(tmp_path):
     async def main():
         cfg = BrainConfig(brain_id="brain-1", name="d", tier="large", data_dir=str(tmp_path))
-        token = derive_token("123456", "milo-1", "brain-1")
+        token = secrets.token_bytes(TOKEN_BYTES)
         PairedStore(cfg.paired_path).add("milo-1", token)
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
         robot_store.add("brain-1", token)
@@ -226,7 +228,7 @@ def test_request_disconnect_is_a_noop_when_not_connected(tmp_path):
 def test_request_disconnect_closes_the_live_socket_and_stays_disconnected(tmp_path):
     async def main():
         cfg = BrainConfig(brain_id="brain-1", name="d", tier="large", data_dir=str(tmp_path))
-        token = derive_token("123456", "milo-1", "brain-1")
+        token = secrets.token_bytes(TOKEN_BYTES)
         PairedStore(cfg.paired_path).add("milo-1", token)
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
         robot_store.add("brain-1", token)
@@ -290,7 +292,7 @@ def test_request_disconnect_closes_the_live_socket_and_stays_disconnected(tmp_pa
 def test_tick_shows_connecting_then_handshaking_before_the_session_starts(tmp_path):
     async def main():
         cfg = BrainConfig(brain_id="brain-1", name="d", tier="large", data_dir=str(tmp_path))
-        token = derive_token("123456", "milo-1", "brain-1")
+        token = secrets.token_bytes(TOKEN_BYTES)
         PairedStore(cfg.paired_path).add("milo-1", token)
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
         robot_store.add("brain-1", token)
@@ -428,7 +430,7 @@ def test_request_reconnect_is_a_noop_before_any_connection(tmp_path):
 def test_request_reconnect_redials_the_last_connected_robot(tmp_path):
     async def main():
         cfg = BrainConfig(brain_id="brain-1", name="d", tier="large", data_dir=str(tmp_path))
-        token = derive_token("123456", "milo-1", "brain-1")
+        token = secrets.token_bytes(TOKEN_BYTES)
         PairedStore(cfg.paired_path).add("milo-1", token)
         robot_store = PairedStore(tmp_path / "robot" / "paired.json")
         robot_store.add("brain-1", token)
@@ -543,7 +545,7 @@ def test_manual_target_is_consumed_after_one_tick(tmp_path):
 
 def test_paired_ids_and_is_paired_reflect_the_store(tmp_path):
     cfg = BrainConfig(data_dir=str(tmp_path))
-    PairedStore(cfg.paired_path).add("milo-1", derive_token("123456", "milo-1", "b"))
+    PairedStore(cfg.paired_path).add("milo-1", secrets.token_bytes(TOKEN_BYTES))
 
     connector = RobotConnectorManager(
         cfg, session_handler=lambda sock, peer: None, discovery=FakeDiscoveryEmpty(),
@@ -551,3 +553,59 @@ def test_paired_ids_and_is_paired_reflect_the_store(tmp_path):
     assert connector.paired_ids() == ["milo-1"]
     assert connector.is_paired("milo-1") is True
     assert connector.is_paired("stranger") is False
+
+
+def old_method_entry(cfg, robot_id="milo-1", name="milo"):
+    cfg.paired_path.write_text(json.dumps({robot_id: {"token": "00" * 32, "name": name, "priority": 0}}))
+
+
+def test_a_robot_paired_the_old_way_is_listed_as_needing_pairing(tmp_path):
+    cfg = BrainConfig(data_dir=str(tmp_path))
+    old_method_entry(cfg)
+    connector = RobotConnectorManager(
+        cfg, session_handler=lambda sock, peer: None, discovery=FakeDiscoveryEmpty(),
+    )
+    assert connector.paired_ids() == []
+    assert connector.stale_names() == ["milo"]
+    assert connector.needs_repairing("milo-1") is True
+
+
+def test_a_newer_robot_leaves_a_notice_until_a_connect_succeeds(tmp_path):
+    from milo_common import protocol
+
+    async def main():
+        cfg = BrainConfig(brain_id="brain-1", data_dir=str(tmp_path), reconnect_seconds=0.0)
+        newer = FakeWebSocket()
+        newer.outbox.put_nowait(protocol.encode_header(
+            protocol.T_HELLO, robot_id="milo-1", name="milo", proto=protocol.PROTOCOL_VERSION + 1,
+        ))
+        newer.peer = FakeWebSocket()
+        connector = RobotConnectorManager(
+            cfg, session_handler=None, discovery=FakeDiscoveryEmpty(),
+            connect=lambda url: _ConnectCM(newer),
+        )
+        connector.request_manual_ip_connect("10.0.0.9")
+        await asyncio.wait_for(connector._tick(), 5)
+        assert "update the brain" in connector.notice
+
+        token = secrets.token_bytes(TOKEN_BYTES)
+        connector._store.add("milo-1", token)
+        robot_store = PairedStore(tmp_path / "robot" / "paired.json")
+        robot_store.add("brain-1", token)
+        raw_robot, raw_brain = FakeWebSocket(), FakeWebSocket()
+        raw_robot.peer, raw_brain.peer = raw_brain, raw_robot
+
+        async def handler(sock, peer):
+            pass
+
+        connector._session_handler = handler
+        connector._connect = lambda url: _ConnectCM(raw_brain)
+        connector.request_manual_ip_connect("10.0.0.9")
+        robot_task = asyncio.create_task(
+            robot_handshake(MiloSocket(raw_robot), "milo-1", "milo", robot_store)
+        )
+        await asyncio.wait_for(connector._tick(), 5)
+        await robot_task
+        assert connector.notice is None
+
+    asyncio.run(main())

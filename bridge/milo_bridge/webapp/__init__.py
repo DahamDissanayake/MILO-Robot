@@ -85,6 +85,20 @@ async def _json_error_middleware(request: web.Request, handler):
         return web.json_response({"error": "internal error"}, status=500)
 
 
+def _add_update_service(app: web.Application, deps: WebDeps) -> None:
+    from ..update import UpdateService
+    from .ws import _broadcast_owner
+
+    service = UpdateService(deps, on_change=lambda: _broadcast_owner(app))
+    service.host.discard_request()  # one from before this start is stale
+    app["update"] = service
+
+    async def close(_app: web.Application) -> None:
+        await service.close()
+
+    app.on_cleanup.append(close)
+
+
 def create_app(deps: WebDeps) -> web.Application:
     app = web.Application(
         client_max_size=2 * 1024 * 1024,
@@ -97,6 +111,14 @@ def create_app(deps: WebDeps) -> web.Application:
     register_routes(app)
     from .ws import register_ws
     register_ws(app)
+    _add_update_service(app, deps)
+    if deps.robot_server is not None:
+        # Pairing also ends without a button press (paired, timed out, too
+        # many wrong PINs); tell every open dashboard.
+        from .ws import broadcast_json
+        deps.robot_server.pairing.on_change = (
+            lambda on: broadcast_json(app, {"t": "pairing", "on": on})
+        )
     if deps.log_buffer is not None:
         from .ws import broadcast_json
         deps.log_buffer.on_line = lambda line: broadcast_json(app, {"t": "log", "line": line})

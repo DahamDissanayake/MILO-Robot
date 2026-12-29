@@ -7,6 +7,9 @@ robot from the WS pairing handshake. A human MCP client (Claude Desktop/
 Code) has no such existing relationship, so ``mint_mcp_token`` provisions
 one -- a plain random secret added to the same store under a chosen name,
 printed once for the operator to paste into their MCP client config.
+
+A token stored before the current pairing scheme is refused; the brain has to
+be paired again, and a human client needs a new token from ``mint_mcp_token``.
 """
 from __future__ import annotations
 
@@ -36,6 +39,10 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         peer_id = request.headers.get("X-Milo-Peer", "")
         auth_header = request.headers.get("Authorization", "")
         expected = self._store.token_for(peer_id)
+        if self._store.needs_repairing(peer_id):
+            return JSONResponse(
+                {"error": "unauthorized: this client must be paired again"}, status_code=401
+            )
         if expected is None or not auth_header.startswith("Bearer "):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:

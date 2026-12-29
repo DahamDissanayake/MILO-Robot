@@ -147,16 +147,20 @@ class RobotServer:
 
     def paired_brains(self) -> list[dict]:
         """[{'id':..., 'name':...}] for the webapp's Brain card -- brains
-        this robot knows about, whether or not one is online right now."""
-        return [{"id": pid, "name": self._store.name_for(pid)} for pid in self._store.peer_ids()]
+        this robot knows about, whether or not one is online right now.
+        One paired the old way also has 'needs_pairing': True."""
+        store = self._store
+        return [{"id": pid, "name": store.name_for(pid)} for pid in store.peer_ids()] + [
+            {"id": pid, "name": store.name_for(pid), "needs_pairing": True}
+            for pid in store.stale_ids()
+        ]
 
     async def _on_connection(self, ws) -> None:
         sock = MiloSocket(ws)
-        pin = self.pairing.pin_for_incoming()
         try:
             peer = await robot_handshake(
                 sock, self._cfg.robot_id, self._cfg.robot_name, self._store,
-                pending_pin=pin, mcp_port=self._cfg.mcp_port,
+                pairing=self.pairing.attempt, mcp_port=self._cfg.mcp_port,
             )
         except HandshakeError as exc:
             log.warning("refused connection: %s", exc)
@@ -170,12 +174,6 @@ class RobotServer:
             log.warning("rejecting duplicate connection: %s already connected", peer.id)
             await sock.close(4002, "this brain already has a connection open")
             return
-        if pin is not None:
-            # A connection completed while pairing mode was on -- whether
-            # it was this exact PIN's new pairing or an already-paired
-            # brain reconnecting during the window, the window has served
-            # its purpose; close it so the PIN stops being valid/shown.
-            await self.pairing.exit_pairing_mode()
         log.info("brain connected: %s (%s)", peer.name, peer.id)
         self.connected_brains[peer.id] = peer
         self._brain_socks[peer.id] = sock

@@ -91,15 +91,17 @@ show PASS/FAIL buttons after each test case — click FAIL to reveal a note
 field for what went wrong.
 
 - **Servos**: click "Connect" after reading the safety banner. Connect reads
-  calibrated trims/stagger from `~/.milo/config.json` if it exists (same
-  file the real robot uses), so a servo you've already trimmed there
-  behaves the same way here. Once connected, each of the 8 servos gets its
+  calibrated pulse ranges and stagger from `~/.milo/config.json` if it
+  exists (same file the real robot uses), so a servo you've already
+  calibrated there behaves the same way here. Once connected, each of the 8 servos gets its
   own block with 0°/45°/90°/135°/180° buttons — press one to jog that servo
   to that angle and watch it move. If a servo buzzes/shakes at 0° or 180°,
-  that's it hitting its true mechanical end-stop, not a bug — nudge that
-  channel's `servo_trims` value in `~/.milo/config.json` a few degrees so
-  its usable range clears the stop, matching the "subtrim" calibration step
-  in `docs/SOFTWARE-SETUP.md`. "Center All (90°) -- for assembly" centers
+  stop: it is pushing against its end stop. Pull that end of its
+  `servo_pulse_ranges` pair in (raise the minimum for 0°, lower the maximum
+  for 180°). The list follows servo order (R1, R2, L1, L2, R4, R3, L3, L4),
+  not channel numbers. Restart `milo-bridge` after a change. See
+  [section 3.5 of SOFTWARE-SETUP.md](../docs/SOFTWARE-SETUP.md#35-calibrate-servo-pulse-ranges).
+  "Center All (90°) -- for assembly" centers
   every servo to 90° in one (staggered — see below) press — the
   docs/BUILD-PLAN.md Phase 5 step: center every servo *before* attaching any
   horn/leg, since that centered position defines the leg's mechanical zero.

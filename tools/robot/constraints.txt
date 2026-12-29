@@ -1,0 +1,4 @@
+# Version limits milo-update applies when it installs this release on the robot.
+# mcp 2 removed FastMCP, which the bridge imports. Drop this once
+# bridge/pyproject.toml carries the bound itself.
+mcp<2
