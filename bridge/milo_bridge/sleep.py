@@ -75,14 +75,15 @@ class SleepController:
             self._gait.set_suspended(True)
             self._gait.set_velocity_command(0.0, 0.0, 0.0)
         self._display.stop_idle()
-        # PoseRunner.run() clears the abort flag, so "rest" must not start
-        # until the pose being aborted has actually finished.
+        # PoseRunner.run() clears the abort flag, so neither "rest" nor the
+        # "stand" of a wake may start until the pose being aborted has
+        # actually finished.
         self._runner.abort()
         while self._runner.is_running:
             await asyncio.sleep(POSE_POLL_SECONDS)
-            if not self._want_asleep:
-                return
             self._runner.abort()
+        if not self._want_asleep:
+            return
         await self._runner.run("rest", show_face=not self._pin_showing())
         if not self._want_asleep:
             return

@@ -1,5 +1,6 @@
 import asyncio
 
+from milo_bridge.poses import PoseRunner
 from milo_bridge.sleep import SleepController
 
 
@@ -181,6 +182,47 @@ def test_sleeping_stops_a_walk_and_waits_for_the_running_pose_first():
         runner.is_running = False
         await sleeping
         assert runner.ran == ["rest"]
+
+    asyncio.run(run())
+
+
+class PoseServos(FakeServos):
+    async def set_pose(self, updates, stagger=True):
+        pass
+
+
+def test_wake_while_a_running_pose_is_stopping_still_stops_it_before_standing():
+    # A controller coming back before the aborted turn has finished its step.
+    # PoseRunner.run() clears the abort flag, so standing up now would let the
+    # old turn carry on.
+    async def run():
+        in_step, release = asyncio.Event(), asyncio.Event()
+
+        async def step_sleep(_seconds):
+            in_step.set()
+            await release.wait()
+            await asyncio.sleep(0)
+
+        display, servos = FakeDisplay(), PoseServos()
+        runner = PoseRunner(servos, display, sleep=step_sleep)
+        ctl = SleepController(runner, display, servos=servos)
+
+        turning = asyncio.create_task(runner.run("turn_left", cycles=50))
+        await in_step.wait()
+        sleeping = asyncio.create_task(ctl.ensure_asleep())
+        await asyncio.sleep(0.05)
+        waking = asyncio.create_task(ctl.ensure_awake())
+        await asyncio.sleep(0.05)
+        assert "stand" not in display.faces
+
+        release.set()
+        completed, _, _ = await asyncio.gather(turning, sleeping, waking)
+
+        assert completed is False  # the turn was stopped, not run to the end
+        assert not ctl.asleep
+        assert "stand" in display.faces
+        assert "rest" not in display.faces
+        assert servos.relaxed == 0
 
     asyncio.run(run())
 
