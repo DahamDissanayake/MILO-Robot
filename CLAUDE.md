@@ -35,6 +35,14 @@ gh pr create --base dev
 
 Always pass `--base dev`: GitHub may otherwise target `main`.
 
+## Releases
+
+1. Merge `dev` into `main` by pull request.
+2. Wait for the `ci` check to pass before merging. GitHub then creates the release,
+   numbered `vYYYY.MM.DD.N` (UTC date, `N` from 1 each day), with generated notes.
+3. Press **Update** on the dashboard. Until that button exists, run `milo-update` on
+   the robot.
+
 ## Commits and pull requests
 
 - Commit messages are `<KEY>: short imperative summary`, e.g. `PROJ-42: add due dates`.
