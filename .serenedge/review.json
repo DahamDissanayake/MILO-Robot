@@ -1,0 +1,15 @@
+{
+  "sensitivePaths": [
+    "common/milo_common/auth.py",
+    "common/milo_common/handshake.py",
+    "bridge/milo_bridge/net/pairing.py",
+    "bridge/milo_bridge/net/server.py",
+    "bridge/milo_bridge/mcp/auth.py",
+    "bridge/milo_bridge/webapp/__init__.py",
+    "bridge/milo_bridge/webapp/api/auth.py",
+    "bridge/milo_bridge/webapp/auth.py",
+    "bridge/milo_bridge/webapp/session_auth.py",
+    "bridge/milo_bridge/webapp/control.py",
+    "tools/robot/**"
+  ]
+}

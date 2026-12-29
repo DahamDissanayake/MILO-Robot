@@ -1,3 +1,6 @@
+import sys
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -126,8 +129,11 @@ class _FakeSileroModel:
         return _FakeSileroResult(1.0)
 
 
-def test_silero_detector_buffers_20ms_frames_to_the_models_minimum_chunk():
+def test_silero_detector_buffers_20ms_frames_to_the_models_minimum_chunk(monkeypatch):
     from milo_brain.pipelines.vad import SileroSpeechDetector
+
+    # torch ships only with the `full` extra; the fake model takes the array as is.
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(from_numpy=lambda a: a))
 
     model = _FakeSileroModel()
     detector = SileroSpeechDetector(model=model)
@@ -303,6 +309,12 @@ def test_lazyload_status_is_loading_while_load_runs():
     assert loader.status == "ready"  # settles to ready once _load() returns
 
 
+def _use_fake_whisper(monkeypatch, model_class) -> None:
+    """faster_whisper ships only with the `full` extra, so stand in the module."""
+    fake = SimpleNamespace(WhisperModel=model_class)
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+
+
 def test_whisper_asr_status_starts_not_loaded():
     from milo_brain.pipelines.asr import WhisperAsr
 
@@ -318,8 +330,6 @@ def test_whisper_asr_falls_back_to_cpu_when_the_configured_device_cant_run(monke
     loadable on this machine. transcribe() must catch that, fall back to
     CPU, and still return the transcript for the utterance that triggered
     it -- not just log and drop it."""
-    import faster_whisper
-
     from milo_brain.pipelines.asr import WhisperAsr
 
     class _Segment:
@@ -336,7 +346,7 @@ def test_whisper_asr_falls_back_to_cpu_when_the_configured_device_cant_run(monke
                 raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
             return [_Segment(" hello milo")], None
 
-    monkeypatch.setattr(faster_whisper, "WhisperModel", _FakeModel)
+    _use_fake_whisper(monkeypatch, _FakeModel)
 
     asr = WhisperAsr(model_size="small", device="cuda")
     mono = np.zeros(1600, dtype=np.int16)
@@ -376,8 +386,6 @@ def test_whisper_asr_resolves_the_device_at_load_not_first_transcribe(monkeypatc
     inference), so ensure_loaded() alone settles the device -- the operator's
     first real utterance never eats a mid-conversation rebuild. This is what
     makes background warm-up on connect actually useful."""
-    import faster_whisper
-
     from milo_brain.pipelines.asr import WhisperAsr
 
     class _Segment:
@@ -394,7 +402,7 @@ def test_whisper_asr_resolves_the_device_at_load_not_first_transcribe(monkeypatc
                 raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
             return [_Segment(" ok")], None
 
-    monkeypatch.setattr(faster_whisper, "WhisperModel", _FakeModel)
+    _use_fake_whisper(monkeypatch, _FakeModel)
 
     asr = WhisperAsr(model_size="small", device="cuda")
     asr.ensure_loaded()  # no transcribe() call at all
@@ -403,8 +411,6 @@ def test_whisper_asr_resolves_the_device_at_load_not_first_transcribe(monkeypatc
 
 
 def test_whisper_asr_healthy_device_loads_once_without_a_rebuild(monkeypatch):
-    import faster_whisper
-
     from milo_brain.pipelines.asr import WhisperAsr
 
     class _Segment:
@@ -421,7 +427,7 @@ def test_whisper_asr_healthy_device_loads_once_without_a_rebuild(monkeypatch):
         def transcribe(self, audio, language, beam_size, **kw):
             return [_Segment(" hi")], None
 
-    monkeypatch.setattr(faster_whisper, "WhisperModel", _FakeModel)
+    _use_fake_whisper(monkeypatch, _FakeModel)
 
     asr = WhisperAsr(model_size="small", device="cpu")
     asr.ensure_loaded()
@@ -433,8 +439,6 @@ def test_whisper_asr_reports_the_concrete_device_when_auto_requested(monkeypatch
     """With device='auto' the probe succeeds without a fallback, so the status
     must reflect the device ctranslate2 actually chose ('cuda'), not the literal
     'auto' we asked for -- otherwise the TUI/log can't tell GPU from CPU."""
-    import faster_whisper
-
     from milo_brain.pipelines.asr import WhisperAsr
 
     class _Segment:
@@ -454,7 +458,7 @@ def test_whisper_asr_reports_the_concrete_device_when_auto_requested(monkeypatch
         def transcribe(self, audio, language, beam_size, **kw):
             return [_Segment(" hi")], None
 
-    monkeypatch.setattr(faster_whisper, "WhisperModel", _FakeModel)
+    _use_fake_whisper(monkeypatch, _FakeModel)
 
     asr = WhisperAsr(model_size="small", device="auto")
     asr.ensure_loaded()
