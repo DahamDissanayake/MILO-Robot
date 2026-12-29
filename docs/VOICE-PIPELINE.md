@@ -43,6 +43,9 @@ it). Nothing here needs a robot/Pi redeploy.
     you cannot talk over Milo: a sentence still in progress when he starts
     replying is ignored as a whole. The check uses when the brain received the
     audio, not when the segment leaves the queue.
+  - The reply is the only speech a conversation turn can produce. The robot's
+    `speak` tool plays audio the brain cannot time, so it is never offered to the
+    LLM and a call to it is refused (`WITHHELD_TOOLS` in `llm/agent.py`).
   - A segment that fails is logged and the next one still runs. When the robot
     disconnects, waiting segments are discarded and the session's background
     tasks are cancelled.

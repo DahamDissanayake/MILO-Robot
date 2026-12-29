@@ -29,6 +29,11 @@ VALID_FACES = {
 
 MAX_TOOL_ROUNDS = 4
 
+# Bridge tools a conversation turn may not use. `speak` plays audio the session
+# does not time, so Milo would hear it and answer himself; the reply is how he
+# talks.
+WITHHELD_TOOLS = frozenset({"speak"})
+
 _RELATIONS = ", ".join(sorted(RELATION_TYPES))
 
 SYSTEM_PROMPT = f"""You are Milo, a small four-legged robot with a camera, microphones and an OLED face.
@@ -42,9 +47,8 @@ When the user asks you to physically DO something, you MUST call a tool:
 - To walk around -> call walk with vx/vy (m/s) and yaw_rate (deg/s); walk(0,0,0) stops.
 - An emotion or expression on your face -> call set_face with `name`, one of:
   {", ".join(sorted(VALID_FACES))}.
-You may also check your balance/state (get_imu_state, get_status) or say
-something unprompted (speak). Check get_imu_state before an ambitious movement
-if you're unsure about balance.
+You may also check your balance/state (get_imu_state, get_status). Check
+get_imu_state before an ambitious movement if you're unsure about balance.
 
 Tool-call rules (follow exactly):
 - run_pose is for BODY actions; set_face is ONLY for the {len(VALID_FACES)} face
@@ -369,7 +373,10 @@ class CognitionAgent:
         """Fetches the bridge's MCP tool schemas once (at first use, not
         per utterance) and caches them for the rest of this session."""
         if not self._tools_loaded:
-            self._tools = await self._mcp.list_tools() if self._mcp is not None else None
+            tools = await self._mcp.list_tools() if self._mcp is not None else None
+            if tools is not None:
+                tools = [t for t in tools if t.get("function", {}).get("name") not in WITHHELD_TOOLS]
+            self._tools = tools
             self._tools_loaded = True
         return self._tools
 
@@ -433,7 +440,9 @@ class CognitionAgent:
                     arguments = repair_tool_args(
                         fn.get("arguments") or {}, self._valid_params_for(name)
                     )
-                    if self._mcp is not None:
+                    if name in WITHHELD_TOOLS:
+                        tool_result = {"ok": False, "error": "not available, put it in your reply"}
+                    elif self._mcp is not None:
                         tool_result = await self._mcp.call_tool(name, **arguments)
                     else:
                         tool_result = {"ok": False, "error": "mcp unavailable"}

@@ -2,7 +2,9 @@
 
 import asyncio
 import contextlib
+import json
 import logging
+import re
 import threading
 
 import numpy as np
@@ -556,7 +558,8 @@ class LongTts(FakeTts):
 class Rig:
     """A running session, plus a robot that answers its graph calls."""
 
-    def __init__(self, asr=None, llm=None, tts=None, clock=None, answer_graph=True):
+    def __init__(self, asr=None, llm=None, tts=None, clock=None, answer_graph=True, mcp=None,
+                 use_tools=False):
         self.brain_sock, self.robot_sock = socket_pair()
         self.graph = GraphClient(self.brain_sock)
         self.asr = asr or NumberedAsr()
@@ -570,8 +573,9 @@ class Rig:
             asr=self.asr,
             vision=FakeVision(),
             tts=tts or FakeTts(),
-            agent=CognitionAgent(llm or FakeLlm(), self.graph, None),
+            agent=CognitionAgent(llm or FakeLlm(), self.graph, mcp, use_tools=use_tools),
             graph=self.graph,
+            mcp=mcp,
             **extra,
         )
 
@@ -787,3 +791,49 @@ def test_session_ends_even_if_segment_handling_swallows_the_cancel():
             assert done
 
     asyncio.run(main())
+
+
+class SpeakingMcp(FakeMcp):
+    """A bridge that lists `speak`, which plays audio on the robot itself."""
+
+    async def list_tools(self):
+        return [{"type": "function", "function": {"name": name, "parameters": {}}}
+                for name in ("set_face", "speak")]
+
+
+class SpeakCallingLlm(FakeLlm):
+    """Calls `speak` on an utterance whether or not it was offered."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+        self.offered: list[str] = []
+        self.tool_results: list[str] = []
+
+    async def chat(self, system, messages, tools=None):
+        if "segment" not in str(messages):
+            return await super().chat(system, messages, tools)  # warm-up
+        self.prompts.append(system)
+        self.offered += [tool["function"]["name"] for tool in tools or []]
+        if messages[-1]["role"] != "tool":
+            call = {"function": {"name": "speak", "arguments": {"text": "Ooh, hello!"}}}
+            return {"role": "assistant", "content": "", "tool_calls": [call]}
+        self.tool_results.append(messages[-1]["content"])
+        return await super().chat(system, messages, tools)
+
+
+def test_a_conversation_turn_cannot_speak_outside_the_reply():
+    """Audio played by the `speak` tool would have no speaking period, so Milo
+    would hear it and answer himself."""
+
+    async def main():
+        llm, mcp = SpeakCallingLlm(), SpeakingMcp()
+        async with Rig(llm=llm, mcp=mcp, use_tools=True) as rig:
+            await rig.say(1)
+            await until(lambda: rig.tts_count() > 0)  # the normal reply still plays
+        return llm, [name for name, _ in mcp.calls]
+
+    llm, called = asyncio.run(main())
+    assert set(llm.offered) == {"set_face"}
+    assert not re.search(r"\bspeak\b", llm.prompts[0])
+    assert "speak" not in called
+    assert json.loads(llm.tool_results[0])["ok"] is False
