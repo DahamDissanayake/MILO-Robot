@@ -39,6 +39,7 @@ architecture), see the [top-level README](../README.md) and
 - [Install — native Windows](#install--native-windows)
 - [Configuration](#configuration)
 - [Running it](#running-it)
+- [Updating](#updating)
 - [Pairing with the robot](#pairing-with-the-robot)
 - [How it works internally](#how-it-works-internally)
 - [Development / running the tests](#development--running-the-tests)
@@ -291,6 +292,41 @@ to (or is told to connect to) one. A robot accepts more than one brain at
 once -- the first to connect gets motion/tool rights ("active"), the rest
 just observe until the robot's webapp switches control to a different one
 (Brain card, "Make Active").
+
+## Updating
+
+Close the brain app, activate the venv the brain is installed in, then run:
+
+```bash
+python -m milo_brain.update
+```
+
+It checks out the newest release (the highest `vYYYY.MM.DD.N` tag on
+`origin/main`) and runs `pip install -e` for `common` and `brain` with the
+same Python, adding the `full` extra when `faster-whisper` is already
+installed. Some releases need the robot updated too.
+
+It stops before changing anything, and says why, if:
+
+- the repo has changed or new files (files git ignores do not count)
+- any local branch has commits that have not been pushed
+- a branch other than `main` is checked out, or a detached commit that is not a
+  release
+- a merge, rebase, cherry-pick, revert or bisect is in progress
+- on Windows, the brain app is still running (its files cannot be replaced)
+
+If installing fails, it checks out the version you had before, reinstalls that
+and tells you what to do next. It never runs `git reset --hard`, `git clean` or
+`git stash`, and never touches `~/.milo-brain`, so your config, pairings and
+voices stay as they are.
+
+After an update the repo is on the release itself (a "detached HEAD"), and your
+local `main` is not moved. To work on the code, run `git switch main` and
+`git pull` first. A checkout that is already newer than the latest release is
+left on its code, and only its libraries are installed.
+
+A copy of the repo from before this command existed needs one manual update
+first: `git pull`, then the install commands above.
 
 ## Pairing with the robot
 
