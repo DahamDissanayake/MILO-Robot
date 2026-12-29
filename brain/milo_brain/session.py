@@ -13,6 +13,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import time
+from collections import deque
+from collections.abc import Callable
 
 import numpy as np
 
@@ -24,10 +27,17 @@ from .config import BrainConfig
 from .llm.agent import AgentResult, CognitionAgent, OllamaClient
 from .llm.token_rate import TokenRateTracker
 from .pipelines import direction as direction_mod
+from .pipelines.tts import TARGET_RATE as TTS_RATE
 from .pipelines.tts import chunk_pcm
-from .pipelines.vad import VadSegmenter
+from .pipelines.vad import SAMPLE_RATE as MIC_RATE
+from .pipelines.vad import SpeechSegment, VadSegmenter
 
 log = logging.getLogger(__name__)
+
+# Finished speech segments that may wait behind the one being processed.
+SEGMENT_QUEUE_LIMIT = 3
+# Slack after the computed end of playback: robot-side buffering and room echo.
+PLAYBACK_TAIL_S = 0.5
 
 
 class GraphClient:
@@ -70,6 +80,7 @@ class RobotCognitionSession:
         mcp=None,
         face_match_threshold: float = 0.45,
         conversation=None,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self._sock = sock
         self._peer = peer
@@ -84,6 +95,10 @@ class RobotCognitionSession:
         self._conversation = conversation
         self._current_person: dict | None = None
         self._current_embedding_b64: str | None = None
+        self._clock = clock
+        self._segments: asyncio.Queue[SpeechSegment] = asyncio.Queue(SEGMENT_QUEUE_LIMIT)
+        # [start, end] of recent stretches of Milo's own playback, on `clock`.
+        self._speaking: deque[tuple[float, float]] = deque(maxlen=16)
         self._video_task: asyncio.Task | None = None
         self._segment_task: asyncio.Task | None = None
         self._warmup_task: asyncio.Task | None = None
@@ -96,20 +111,36 @@ class RobotCognitionSession:
 
     async def run(self) -> None:
         """Recv loop. Handlers that call back into the graph run as background
-        tasks — awaiting them here would deadlock the graph_result routing."""
+        tasks — awaiting them here would deadlock the graph_result routing.
+        Speech segments go through a queue to one worker, so they are handled
+        one at a time and in order."""
         log.info("cognition session started for %s", self._peer.name or self._peer.id)
         self._warmup_task = asyncio.create_task(self._warm_up())
-        while True:
-            msg = await self._sock.recv()
-            if msg.t == protocol.T_AUDIO and msg.payload:
-                segment = self._vad.push(msg.payload, msg.get("ts", 0.0))
-                if segment is not None and _idle(self._segment_task):
-                    self._segment_task = asyncio.create_task(self._segment_guarded(segment))
-            elif msg.t == protocol.T_VIDEO and msg.payload:
-                if _idle(self._video_task):
-                    self._video_task = asyncio.create_task(self._on_video(msg))
-            elif msg.t == protocol.T_GRAPH_RESULT:
-                self._graph.deliver(dict(msg.header))
+        self._segment_task = asyncio.create_task(self._process_segments())
+        try:
+            while True:
+                msg = await self._sock.recv()
+                if msg.t == protocol.T_AUDIO and msg.payload:
+                    segment = self._vad.push(msg.payload, msg.get("ts", 0.0))
+                    if segment is not None:
+                        self._enqueue(segment)
+                elif msg.t == protocol.T_VIDEO and msg.payload:
+                    if _idle(self._video_task):
+                        self._video_task = asyncio.create_task(self._on_video(msg))
+                elif msg.t == protocol.T_GRAPH_RESULT:
+                    self._graph.deliver(dict(msg.header))
+        finally:
+            await self._stop_background_tasks()
+
+    async def _stop_background_tasks(self) -> None:
+        # Cancelling abandons a model call already running in a thread; its
+        # result is discarded.
+        tasks = [
+            t for t in (self._segment_task, self._video_task, self._warmup_task) if t is not None
+        ]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _warm_up(self) -> None:
         """Eagerly load the user-action-gated pipelines (ASR, TTS) as soon as we
@@ -160,6 +191,48 @@ class RobotCognitionSession:
         self._current_person = result.get("match")
 
     # -- audio --------------------------------------------------------------
+    def _enqueue(self, segment: SpeechSegment) -> None:
+        """Queue a segment the VAD has just closed, unless it is Milo's voice.
+
+        Both checks use the brain's clock at capture time, so a segment that
+        waits in the queue is judged by when it was heard, not when it runs.
+        """
+        end = self._clock()
+        start = end - len(segment.mono) / MIC_RATE
+        if any(start < s_end + PLAYBACK_TAIL_S and end > s_start for s_start, s_end in self._speaking):
+            log.info("ignoring speech captured while Milo was speaking")
+            return
+        if self._segments.full():
+            dropped = self._segments.get_nowait()
+            log.warning(
+                "speech queue full, dropping the oldest waiting segment (%.1f s)",
+                len(dropped.mono) / MIC_RATE,
+            )
+        self._segments.put_nowait(segment)
+
+    def _note_speaking(self, pcm: bytes) -> None:
+        """Record when `pcm`, about to be sent, will be playing on the robot.
+
+        It is sent much faster than it plays, so the end comes from its length.
+        A reply sent while the previous one is still playing queues behind it.
+        """
+        if not pcm:
+            return
+        start = self._clock()
+        duration = len(pcm) / (TTS_RATE * 2)  # mono s16le
+        end = start + duration
+        if self._speaking and start <= self._speaking[-1][1] + PLAYBACK_TAIL_S:
+            start, previous_end = self._speaking.pop()
+            end = max(end, previous_end + duration)
+        self._speaking.append((start, end))
+
+    async def _process_segments(self) -> None:
+        worker = asyncio.current_task()
+        # cancelling() stays set even if something below swallows the cancel,
+        # which would otherwise leave this loop waiting on the queue for good.
+        while not worker.cancelling():
+            await self._segment_guarded(await self._segments.get())
+
     async def _segment_guarded(self, segment) -> None:
         try:
             await self._handle_segment(segment)
@@ -194,6 +267,7 @@ class RobotCognitionSession:
             await self._mcp.call_tool("set_face", name=f"talk_{current_face}")
 
         pcm = await asyncio.to_thread(self._tts.synthesize, result.reply)
+        self._note_speaking(pcm)
         for chunk in chunk_pcm(pcm):
             await self._sock.send(protocol.T_TTS, payload=chunk)
 

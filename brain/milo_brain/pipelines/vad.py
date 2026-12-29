@@ -104,9 +104,8 @@ class VadSegmenter:
         is_speech: Callable[[np.ndarray], bool] | None = None,
         # 700ms (not 400) of silence to close: natural mid-sentence pauses
         # ("I said hi ... not bye") are often 400-600ms, and closing that
-        # early splits one sentence into fragments -- of which only the first
-        # gets transcribed (the rest is dropped while ASR is busy). pre_roll
-        # 10 frames (200ms, not 100) keeps more of a phrase's quiet onset.
+        # early splits one sentence into fragments, each answered on its own.
+        # pre_roll 10 frames (200ms, not 100) keeps more of a phrase's quiet onset.
         min_silence_ms: int = 700,
         max_segment_s: float = 15.0,
         pre_roll_frames: int = 10,
